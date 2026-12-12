@@ -1,5 +1,8 @@
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org';
-const OSRM_URL = 'https://router.project-osrm.org';
+const OSRM_URLS = [
+    'https://router.project-osrm.org',
+    'https://routing.openstreetmap.de/routed-car'
+];
 const POLYLINE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const NOMINATIM_INTERVAL_MS = 1000;
 const MAX_GEOCODE_CACHE_ENTRIES = 500;
@@ -97,7 +100,7 @@ const getMapUserAgent = () => {
         : 'SFlashDelivery/1.0';
 };
 
-const requestJson = async (url) => {
+const requestJson = async (url, timeoutMs = 15000) => {
     let response;
     try {
         response = await fetch(url, {
@@ -105,7 +108,7 @@ const requestJson = async (url) => {
                 Accept: 'application/json',
                 'User-Agent': getMapUserAgent()
             },
-            signal: AbortSignal.timeout(15000)
+            signal: AbortSignal.timeout(timeoutMs)
         });
     } catch {
         throw createMapError(502, 'MAP_PROVIDER_UNAVAILABLE', 'Dịch vụ bản đồ hiện không phản hồi');
@@ -118,6 +121,9 @@ const requestJson = async (url) => {
                 'MAP_PROVIDER_RATE_LIMITED',
                 'Dịch vụ bản đồ đang giới hạn yêu cầu. Vui lòng thử lại sau'
             );
+        }
+        if (response.status >= 500) {
+            throw createMapError(502, 'MAP_PROVIDER_UNAVAILABLE', 'Dịch vụ bản đồ hiện không phản hồi');
         }
         throw createMapError(502, 'MAP_PROVIDER_ERROR', 'Không thể truy vấn dịch vụ bản đồ');
     }
@@ -265,15 +271,33 @@ export const getShipperDirections = async (
 ) => {
     const origin = parseMapCoordinates(originLatitude, originLongitude);
     const destination = parseMapCoordinates(destinationLatitude, destinationLongitude);
-    const routeUrl = new URL(
-        `${OSRM_URL}/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}`
-    );
-    routeUrl.searchParams.set('alternatives', '2');
-    routeUrl.searchParams.set('overview', 'full');
-    routeUrl.searchParams.set('geometries', 'geojson');
-    routeUrl.searchParams.set('steps', 'false');
+    let result;
+    let lastError;
+    for (const [index, osrmUrl] of OSRM_URLS.entries()) {
+        const routeUrl = new URL(
+            `${osrmUrl}/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}`
+        );
+        routeUrl.searchParams.set('alternatives', '2');
+        routeUrl.searchParams.set('overview', 'full');
+        routeUrl.searchParams.set('geometries', 'geojson');
+        routeUrl.searchParams.set('steps', 'false');
 
-    const result = await requestJson(routeUrl);
+        try {
+            result = await requestJson(routeUrl, 8000);
+            break;
+        } catch (error) {
+            lastError = error;
+            if (error.code !== 'MAP_PROVIDER_UNAVAILABLE' || index === OSRM_URLS.length - 1) {
+                throw error;
+            }
+            console.warn('OSRM route provider unavailable; trying fallback:', routeUrl.host);
+        }
+    }
+
+    if (!result) {
+        throw lastError;
+    }
+
     const routes = buildShipperRouteOptions(result.routes);
     if (result.code !== 'Ok' || routes.length === 0) {
         throw createMapError(404, 'ROUTE_NOT_FOUND', 'Không tìm thấy tuyến đường phù hợp');

@@ -855,3 +855,44 @@ test('shipper directions request OSRM routes and never fabricate a route on prov
         global.fetch = originalFetch;
     }
 });
+
+test('shipper directions fall back to another OSRM provider after a network failure', async () => {
+    const originalFetch = global.fetch;
+    const originalConsoleWarn = console.warn;
+    const requestedUrls = [];
+
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedUrls.push(url);
+        if (requestedUrls.length === 1) {
+            throw new TypeError('network unavailable');
+        }
+        return {
+            ok: true,
+            json: async () => ({
+                code: 'Ok',
+                routes: [{
+                    distance: 2400,
+                    duration: 420,
+                    geometry: {
+                        coordinates: [[106.2, 10.1], [106.3, 10.2]]
+                    }
+                }]
+            })
+        };
+    };
+
+    try {
+        console.warn = () => {};
+        const result = await getShipperDirections('10.1', '106.2', '10.2', '106.3');
+        assert.deepEqual(
+            requestedUrls.map((url) => url.hostname),
+            ['router.project-osrm.org', 'routing.openstreetmap.de']
+        );
+        assert.equal(requestedUrls[1].pathname.startsWith('/routed-car/route/v1/driving/'), true);
+        assert.equal(result.routes[0].recommended, true);
+    } finally {
+        global.fetch = originalFetch;
+        console.warn = originalConsoleWarn;
+    }
+});
