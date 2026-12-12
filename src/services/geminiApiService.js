@@ -106,10 +106,12 @@ export const generateGeminiContent = async ({
     model,
     requestBody,
     requestId,
-    fetchImpl = fetch
+    fetchImpl = fetch,
+    maxTotalRequestMs = MAX_TOTAL_REQUEST_MS,
+    maxAttemptsPerModel = MAX_ATTEMPTS_PER_MODEL
 }) => {
     const startedAt = Date.now();
-    const deadline = startedAt + MAX_TOTAL_REQUEST_MS;
+    const deadline = startedAt + maxTotalRequestMs;
     const modelsToTry = [...new Set([model, DEFAULT_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS])];
     const attemptedModels = [];
     let lastError;
@@ -119,7 +121,7 @@ export const generateGeminiContent = async ({
         let modelError;
         attemptedModels.push(currentModel);
 
-        for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt += 1) {
+        for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt += 1) {
             const remainingMs = deadline - Date.now();
             if (remainingMs <= 0) break;
 
@@ -142,7 +144,7 @@ export const generateGeminiContent = async ({
                     break;
                 }
 
-                if (attempt < MAX_ATTEMPTS_PER_MODEL && Date.now() < deadline) {
+                if (attempt < maxAttemptsPerModel && Date.now() < deadline) {
                     const retryDelayMs = Math.min(
                         MAX_RETRY_DELAY_MS,
                         error.retryAfterMs ?? 350 * attempt,

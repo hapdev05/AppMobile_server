@@ -101,6 +101,59 @@ test('Gemini provider errors retain safe status and reason details without loggi
     }
 });
 
+test('customer assistant ignores Gemini thought parts and cleans markdown from user-facing text', async () => {
+    const previousApiKey = process.env.GEMINI_API_KEY;
+    const previousFetch = global.fetch;
+    try {
+        process.env.GEMINI_API_KEY = 'test-api-key';
+        global.fetch = async (_url, options) => {
+            const requestBody = JSON.parse(options.body);
+            assert.match(requestBody.systemInstruction.parts[0].text, /không dùng Markdown/);
+            return {
+                ok: true,
+                json: async () => ({
+                    candidates: [{
+                        content: {
+                            parts: [
+                                { thought: true, text: '**nội dung suy nghĩ nội bộ**' },
+                                { text: '**Đơn hàng** của bạn\n*Đang giao*' }
+                            ]
+                        }
+                    }]
+                })
+            };
+        };
+
+        const answer = await generateOrderAssistantReply({
+            message: 'Đơn của tôi thế nào?',
+            history: [],
+            orders: []
+        });
+        assert.equal(answer, 'Đơn hàng của bạn\nĐang giao');
+
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+                candidates: [{
+                    content: { parts: [{ text: '***   \n' }] }
+                }]
+            })
+        });
+        await assert.rejects(
+            generateOrderAssistantReply({
+                message: 'Tôi muốn hỏi về đơn hàng',
+                history: [],
+                orders: []
+            }),
+            { code: 'AI_EMPTY_RESPONSE' }
+        );
+    } finally {
+        if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = previousApiKey;
+        global.fetch = previousFetch;
+    }
+});
+
 test('Gemini retries a missing configured model with the stable model and logs a safe request ID', async () => {
     const previousConsoleWarn = console.warn;
     const warnings = [];

@@ -7,7 +7,8 @@ import {
 const sendMapError = (res, error) => {
     console.error('Shipper map request failed:', error.code || error.message);
     return res.status(error.statusCode || 502).json({
-        error: error.message || 'Không thể xử lý yêu cầu bản đồ'
+        error: error.message || 'Không thể xử lý yêu cầu bản đồ',
+        code: error.code || 'MAP_REQUEST_FAILED'
     });
 };
 
