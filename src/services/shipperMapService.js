@@ -291,11 +291,12 @@ export const getShipperDirections = async (
         routeUrl.searchParams.set('overview', 'full');
         routeUrl.searchParams.set('geometries', 'geojson');
         routeUrl.searchParams.set('steps', 'false');
+        routeUrl.searchParams.set('radiuses', '100;100');
 
         try {
-            const result = await requestJson(routeUrl, 8000);
-            const routes = buildShipperRouteOptions(result.routes);
-            if (result.code === 'Ok' && routes.length > 0) {
+            const result = await requestJson(routeUrl, 4000);
+            const routes = buildShipperRouteOptions(result?.routes);
+            if (result?.code === 'Ok' && routes.length > 0) {
                 return { routes };
             }
 
@@ -305,7 +306,12 @@ export const getShipperDirections = async (
             }
         } catch (error) {
             lastError = error;
-            if (error.code !== 'MAP_PROVIDER_UNAVAILABLE' || index === OSRM_URLS.length - 1) {
+            if (![
+                'MAP_PROVIDER_UNAVAILABLE',
+                'MAP_PROVIDER_RATE_LIMITED',
+                'MAP_PROVIDER_ERROR'
+            ].includes(error.code) ||
+                index === OSRM_URLS.length - 1) {
                 throw error;
             }
             console.warn('OSRM route provider unavailable; trying fallback:', routeUrl.host);

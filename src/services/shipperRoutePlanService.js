@@ -42,6 +42,88 @@ export const recommendRouteStops = (origin, stops) => {
     return orderedStops;
 };
 
+export const calculateRouteLegs = async (origin, orderedStops, getDirections, now = Date.now()) => {
+    let currentLocation = origin;
+    let cumulativeDurationSeconds = 0;
+    let totalDistanceMeters = 0;
+    let routeFailure = null;
+    const segments = [];
+    const stops = [];
+
+    for (const stop of orderedStops) {
+        let route = null;
+        if (!routeFailure) {
+            try {
+                const directions = await getDirections(
+                    currentLocation.latitude,
+                    currentLocation.longitude,
+                    stop.location.latitude,
+                    stop.location.longitude
+                );
+                route = directions.routes.find((option) => option.recommended) || directions.routes[0];
+                if (!route) {
+                    routeFailure = { code: 'ROUTE_NOT_FOUND', orderId: String(stop.orderId) };
+                }
+            } catch (error) {
+                if (![
+                    'ROUTE_NOT_FOUND',
+                    'MAP_PROVIDER_UNAVAILABLE',
+                    'MAP_PROVIDER_RATE_LIMITED',
+                    'MAP_PROVIDER_ERROR'
+                ].includes(error.code)) {
+                    throw error;
+                }
+                routeFailure = { code: error.code, orderId: String(stop.orderId) };
+            }
+
+            if (routeFailure) {
+                console.warn('Shipper route leg unavailable', routeFailure);
+            }
+        }
+
+        if (route) {
+            cumulativeDurationSeconds += route.durationSeconds;
+            totalDistanceMeters += route.distanceMeters;
+            segments.push({
+                toOrderId: String(stop.orderId),
+                distanceMeters: route.distanceMeters,
+                durationSeconds: route.durationSeconds,
+                polylines: route.polylines
+            });
+            currentLocation = stop.location;
+        }
+
+        stops.push({
+            orderId: String(stop.orderId),
+            orderName: stop.orderName,
+            status: stop.status,
+            recipientAddress: stop.recipientAddress,
+            location: stop.location,
+            distanceFromPreviousMeters: route?.distanceMeters ?? null,
+            durationFromPreviousSeconds: route?.durationSeconds ?? null,
+            estimatedArrival: route
+                ? new Date(now + cumulativeDurationSeconds * 1000).toISOString()
+                : null,
+            routeAvailable: Boolean(route),
+            expectedDeliveryAt: stop.expectedDeliveryAt,
+            riskLevel: stop.riskLevel,
+            riskReason: stop.riskReason,
+            recommendationReason: stop.recommendationReason
+        });
+    }
+
+    return {
+        stops,
+        segments,
+        totalDistanceMeters,
+        totalDurationSeconds: cumulativeDurationSeconds,
+        routeFailure,
+        routeStatus: routeFailure
+            ? (segments.length ? 'partial' : 'unavailable')
+            : 'complete'
+    };
+};
+
 export const orderRouteStops = (stops, orderedIds) => {
     if (!Array.isArray(orderedIds) || orderedIds.length !== stops.length) {
         throw Object.assign(new Error('Thứ tự điểm giao không hợp lệ. Vui lòng tải lại tuyến.'), {

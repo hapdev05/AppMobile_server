@@ -103,9 +103,9 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 `DELIVERY_OTP_SECRET` là tùy chọn; khi không có, backend dùng `JWT_SECRET`.
 
-`GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Customer assistant dành tối đa 22 giây, tối đa 7 giây cho mỗi model và thử lần lượt các model dự phòng khi gặp timeout hoặc lỗi tạm thời từ provider.
+`GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Customer assistant dành tối đa 9 giây, tối đa 2,8 giây cho mỗi model và thử lần lượt các model dự phòng khi gặp timeout hoặc lỗi tạm thời từ provider.
 
-Địa chỉ người nhận được chọn trên bản đồ sẽ lưu cả tọa độ để tuyến shipper và bản đồ theo dõi không phải geocode lại. Đơn cũ chưa có tọa độ được tra bằng Nominatim; nếu không tìm thấy, shipper có thể ghim vị trí người nhận trên bản đồ một lần để bổ sung vào đơn. Routing đường bộ thử OSRM thứ hai khi provider đầu lỗi hoặc trả `NoRoute`.
+Địa chỉ người nhận được chọn trên bản đồ sẽ lưu cả tọa độ để tuyến shipper và bản đồ theo dõi không phải geocode lại. Đơn cũ chưa có tọa độ được tra bằng Nominatim; nếu không tìm thấy, shipper có thể ghim vị trí người nhận trên bản đồ một lần để bổ sung vào đơn. Routing đường bộ thử OSRM thứ hai khi provider đầu lỗi hoặc trả `NoRoute`, mở rộng bán kính tìm đường gần điểm ghim và vẫn trả danh sách điểm khi không thể tính ETA.
 
 ### 4. Chạy backend
 

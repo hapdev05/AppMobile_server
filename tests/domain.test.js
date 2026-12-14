@@ -41,6 +41,7 @@ import {
     recordDeliveryOtpFailure
 } from '../src/services/deliveryOtpService.js';
 import {
+    calculateRouteLegs,
     orderRouteStops,
     recommendRouteStops
 } from '../src/services/shipperRoutePlanService.js';
@@ -256,10 +257,16 @@ test('customer assistant tries the third model after provider overload followed 
     const previousApiKey = process.env.GEMINI_API_KEY;
     const previousModel = process.env.GEMINI_MODEL;
     const previousFetch = global.fetch;
+    const previousTimeout = AbortSignal.timeout;
     const requestedModels = [];
+    const requestedTimeouts = [];
     try {
         process.env.GEMINI_API_KEY = 'test-api-key';
         delete process.env.GEMINI_MODEL;
+        AbortSignal.timeout = (milliseconds) => {
+            requestedTimeouts.push(milliseconds);
+            return previousTimeout(10000);
+        };
         global.fetch = async (input) => {
             const model = new URL(input).pathname.match(/models\/([^:]+)/)?.[1];
             requestedModels.push(model);
@@ -300,7 +307,9 @@ test('customer assistant tries the third model after provider overload followed 
             'gemini-3.6-flash',
             'gemini-3.5-flash-lite'
         ]);
+        assert.deepEqual(requestedTimeouts, [2800, 2800, 2800]);
     } finally {
+        AbortSignal.timeout = previousTimeout;
         if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
         else process.env.GEMINI_API_KEY = previousApiKey;
         if (previousModel === undefined) delete process.env.GEMINI_MODEL;
@@ -860,6 +869,51 @@ test('manual route ordering must contain every unique route stop', () => {
     );
 });
 
+test('route planning keeps every stop and omits ETA after an unavailable leg', async () => {
+    const originalConsoleWarn = console.warn;
+    const directionsCalls = [];
+    const orderedStops = [
+        { orderId: '1', location: { latitude: 10.1, longitude: 106.1 } },
+        { orderId: '2', location: { latitude: 10.2, longitude: 106.2 } },
+        { orderId: '3', location: { latitude: 10.3, longitude: 106.3 } }
+    ];
+
+    try {
+        console.warn = () => {};
+        const result = await calculateRouteLegs(
+            { latitude: 10, longitude: 106 },
+            orderedStops,
+            async (...coordinates) => {
+                directionsCalls.push(coordinates);
+                if (directionsCalls.length === 2) {
+                    throw Object.assign(new Error('No route'), { code: 'ROUTE_NOT_FOUND' });
+                }
+                return {
+                    routes: [{
+                        recommended: true,
+                        distanceMeters: 1200,
+                        durationSeconds: 300,
+                        polylines: ['encoded-route']
+                    }]
+                };
+            },
+            Date.parse('2026-12-15T00:00:00.000Z')
+        );
+
+        assert.equal(result.routeStatus, 'partial');
+        assert.equal(result.stops.length, 3);
+        assert.equal(result.stops[0].routeAvailable, true);
+        assert.equal(result.stops[0].distanceFromPreviousMeters, 1200);
+        assert.equal(result.stops[1].estimatedArrival, null);
+        assert.equal(result.stops[2].estimatedArrival, null);
+        assert.equal(result.stops[1].routeAvailable, false);
+        assert.equal(result.segments.length, 1);
+        assert.equal(directionsCalls.length, 2);
+    } finally {
+        console.warn = originalConsoleWarn;
+    }
+});
+
 test('API telemetry reports a bounded rolling request window and runtime memory', () => {
     const telemetry = createApiTelemetry({
         uptime: () => 123.8,
@@ -1064,6 +1118,7 @@ test('shipper directions request OSRM routes and never fabricate a route on prov
             '/route/v1/driving/106.2,10.1;106.3,10.2'
         );
         assert.equal(requestedUrl.value.searchParams.get('geometries'), 'geojson');
+        assert.equal(requestedUrl.value.searchParams.get('radiuses'), '100;100');
         assert.match(result.routes[0].polylines[0], /^BF/);
         assert.equal(result.routes[0].recommended, true);
 
@@ -1111,6 +1166,44 @@ test('shipper directions try the alternate OSRM provider when the first reports 
         ]);
         assert.equal(result.routes[0].distanceMeters, 1800);
     } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('shipper directions try the alternate OSRM provider after rate limiting', async () => {
+    const originalFetch = global.fetch;
+    const originalConsoleWarn = console.warn;
+    const requestedHosts = [];
+
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedHosts.push(url.hostname);
+        if (requestedHosts.length === 1) {
+            return { ok: false, status: 429 };
+        }
+        return {
+            ok: true,
+            json: async () => ({
+                code: 'Ok',
+                routes: [{
+                    distance: 1800,
+                    duration: 360,
+                    geometry: { coordinates: [[106.2, 10.1], [106.3, 10.2]] }
+                }]
+            })
+        };
+    };
+
+    try {
+        console.warn = () => {};
+        const result = await getShipperDirections('10.1', '106.2', '10.2', '106.3');
+        assert.deepEqual(requestedHosts, [
+            'router.project-osrm.org',
+            'routing.openstreetmap.de'
+        ]);
+        assert.equal(result.routes[0].distanceMeters, 1800);
+    } finally {
+        console.warn = originalConsoleWarn;
         global.fetch = originalFetch;
     }
 });

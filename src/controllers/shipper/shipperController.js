@@ -18,6 +18,7 @@ import {
     parseMapCoordinates
 } from '../../services/shipperMapService.js';
 import {
+    calculateRouteLegs,
     orderRouteStops,
     recommendRouteStops
 } from '../../services/shipperRoutePlanService.js';
@@ -338,52 +339,14 @@ const getShipperRoutePlan = async (req, res) => {
             ? orderRouteStops(suggestedStops, requestedOrderIds)
             : suggestedStops;
 
-        let currentLocation = origin;
-        let cumulativeDurationSeconds = 0;
-        let totalDistanceMeters = 0;
-        const segments = [];
-        const stops = [];
-
-        for (const stop of orderedStops) {
-            const directions = await getShipperDirections(
-                currentLocation.latitude,
-                currentLocation.longitude,
-                stop.location.latitude,
-                stop.location.longitude
-            );
-            const route = directions.routes.find((option) => option.recommended) || directions.routes[0];
-            if (!route) {
-                return res.status(502).json({
-                    error: `Không tìm được tuyến đến đơn #${stop.orderId}`,
-                    code: 'ROUTE_NOT_FOUND'
-                });
-            }
-
-            cumulativeDurationSeconds += route.durationSeconds;
-            totalDistanceMeters += route.distanceMeters;
-            const estimatedArrival = new Date(now + cumulativeDurationSeconds * 1000).toISOString();
-            segments.push({
-                toOrderId: String(stop.orderId),
-                distanceMeters: route.distanceMeters,
-                durationSeconds: route.durationSeconds,
-                polylines: route.polylines
-            });
-            stops.push({
-                orderId: String(stop.orderId),
-                orderName: stop.orderName,
-                status: stop.status,
-                recipientAddress: stop.recipientAddress,
-                location: stop.location,
-                distanceFromPreviousMeters: route.distanceMeters,
-                durationFromPreviousSeconds: route.durationSeconds,
-                estimatedArrival,
-                expectedDeliveryAt: stop.expectedDeliveryAt,
-                riskLevel: stop.riskLevel,
-                riskReason: stop.riskReason,
-                recommendationReason: stop.recommendationReason
-            });
-            currentLocation = stop.location;
-        }
+        const {
+            stops,
+            segments,
+            totalDistanceMeters,
+            totalDurationSeconds,
+            routeFailure,
+            routeStatus: calculatedRouteStatus
+        } = await calculateRouteLegs(origin, orderedStops, getShipperDirections, now);
 
         const todayStart = getVietnamDayStart(now);
         const completedToday = assignedEntries.filter(([, order]) => {
@@ -395,10 +358,21 @@ const getShipperRoutePlan = async (req, res) => {
             return Number.isFinite(deliveredAt) && deliveredAt >= todayStart && deliveredAt <= now;
         }).length;
         const progressTotal = activeEntries.length + completedToday;
+        const hasUnroutableStops = geocodedStops.some((stop) => !stop.location);
+        const routeStatus = hasUnroutableStops && calculatedRouteStatus === 'complete'
+            ? 'partial'
+            : calculatedRouteStatus;
+        const routeWarning = routeFailure
+            ? routeFailure.code === 'ROUTE_NOT_FOUND'
+                ? `Không tìm thấy đường đi phù hợp đến đơn #${routeFailure.orderId}. Các điểm giao vẫn được hiển thị; hãy kiểm tra vị trí ghim hoặc mở bản đồ để điều hướng.`
+                : `Dịch vụ tính đường không phản hồi khi đến đơn #${routeFailure.orderId}. Các điểm giao vẫn được hiển thị; hãy thử lại sau.`
+            : null;
 
         return res.status(200).json({
             generatedAt: new Date(now).toISOString(),
             routeMode: isManualOrder ? 'manual' : 'recommended',
+            routeStatus,
+            routeWarning,
             origin,
             stops,
             segments,
@@ -411,7 +385,7 @@ const getShipperRoutePlan = async (req, res) => {
                     error
                 })),
             totalDistanceMeters,
-            totalDurationSeconds: cumulativeDurationSeconds,
+            totalDurationSeconds,
             progress: {
                 completed: completedToday,
                 total: progressTotal,

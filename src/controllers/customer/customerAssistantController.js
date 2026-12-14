@@ -7,6 +7,8 @@ import { DEFAULT_GEMINI_MODEL } from '../../services/geminiApiService.js';
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_HISTORY_ITEMS = 6;
 const askOrderAssistant = async (req, res) => {
+    const requestStartedAt = Date.now();
+    let phaseStartedAt = requestStartedAt;
     const requestId = randomUUID();
     const body = req.body || {};
     const message = typeof body.message === 'string' ? body.message.trim() : '';
@@ -41,6 +43,7 @@ const askOrderAssistant = async (req, res) => {
         }));
 
         phase = 'calling_gemini';
+        phaseStartedAt = Date.now();
         const answer = await generateOrderAssistantReply({
             message,
             history,
@@ -48,6 +51,12 @@ const askOrderAssistant = async (req, res) => {
             requestId
         });
 
+        console.info('[Gemini][customer-assistant] request succeeded', JSON.stringify({
+            requestId,
+            timestamp: new Date().toISOString(),
+            elapsedMs: Date.now() - requestStartedAt,
+            geminiDurationMs: Date.now() - phaseStartedAt
+        }));
         return res.status(200).json({ answer });
     } catch (error) {
         const isNotConfigured = error.code === 'AI_NOT_CONFIGURED';
@@ -64,7 +73,9 @@ const askOrderAssistant = async (req, res) => {
             providerMessage: error.providerMessage || null,
             providerResponseParseFailed: Boolean(error.providerResponseParseFailed),
             attemptedModels: error.attemptedModels || [error.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL],
-            retryBudgetExhausted: Boolean(error.retryBudgetExhausted)
+            retryBudgetExhausted: Boolean(error.retryBudgetExhausted),
+            elapsedMs: Date.now() - requestStartedAt,
+            phaseDurationMs: Date.now() - phaseStartedAt
         };
         console.error(
             isNotConfigured ? '[Gemini][customer-assistant] not configured' : '[Gemini][customer-assistant] request failed',
