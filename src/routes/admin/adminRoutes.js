@@ -3,6 +3,7 @@ import { getAllUsers, updateUserRole, deleteUser, getAllOrders, approveOrder, ca
 import { getDashboardStats } from '../../controllers/admin/adminDashboardController.js';
 import { askAdminCopilot, getSlaDashboard } from '../../controllers/admin/adminInsightsController.js';
 import { getAdminOrderDeliveryEstimate } from '../../controllers/admin/adminDeliveryEstimateController.js';
+import { getApiTelemetry } from '../../controllers/admin/adminTelemetryController.js';
 import { registerPushToken, deletePushToken } from '../../controllers/user/pushTokenController.js';
 
 import { checkAdmin } from '../../middleware/authMiddleware.js';
@@ -25,6 +26,7 @@ routerAdmin.put('/order/:orderId/assign', checkAdmin, assignShipper);
 
 // Dashboard routes
 routerAdmin.get('/dashboard/stats', checkAdmin, getDashboardStats);
+routerAdmin.get('/operations/telemetry', checkAdmin, getApiTelemetry);
 routerAdmin.get('/insights/sla', checkAdmin, getSlaDashboard);
 routerAdmin.post('/copilot/query', checkAdmin, askAdminCopilot);
 

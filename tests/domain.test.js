@@ -43,6 +43,7 @@ import {
     orderRouteStops,
     recommendRouteStops
 } from '../src/services/shipperRoutePlanService.js';
+import { createApiTelemetry } from '../src/services/apiTelemetryService.js';
 import {
     generateOrderAssistantReply,
     isGeminiConfigured
@@ -773,6 +774,49 @@ test('manual route ordering must contain every unique route stop', () => {
         () => orderRouteStops(stops, ['2', '2']),
         { code: 'STALE_ROUTE_ORDER' }
     );
+});
+
+test('API telemetry reports a bounded rolling request window and runtime memory', () => {
+    const telemetry = createApiTelemetry({
+        uptime: () => 123.8,
+        memoryUsage: () => ({ rss: 900, heapUsed: 400, heapTotal: 700 })
+    });
+    const now = 1_800_000_000_000;
+
+    telemetry.recordRequest({ statusCode: 200, durationMs: 40 }, now);
+    telemetry.recordRequest({ statusCode: 429, durationMs: 120 }, now + 1000);
+    telemetry.recordRequest({ statusCode: 503, durationMs: 900 }, now + 2000);
+
+    const current = telemetry.getSnapshot(now + 2000);
+    assert.equal(current.scope, 'single_process');
+    assert.equal(current.windowSeconds, 300);
+    assert.equal(current.requests, 3);
+    assert.equal(current.clientErrors, 1);
+    assert.equal(current.serverErrors, 1);
+    assert.equal(current.p95LatencyUpperBoundMs, 1500);
+    assert.equal(current.uptimeSeconds, 123);
+    assert.deepEqual(current.memory, {
+        rssBytes: 900,
+        heapUsedBytes: 400,
+        heapTotalBytes: 700
+    });
+
+    const expired = telemetry.getSnapshot(now + 302_000);
+    assert.equal(expired.requests, 0);
+    assert.equal(expired.p95LatencyUpperBoundMs, null);
+});
+
+test('API telemetry marks P95 values beyond the highest latency bucket', () => {
+    const telemetry = createApiTelemetry({
+        uptime: () => 1,
+        memoryUsage: () => ({ rss: 1, heapUsed: 1, heapTotal: 1 })
+    });
+
+    telemetry.recordRequest({ statusCode: 200, durationMs: 3500 }, 1_800_000_000_000);
+    const snapshot = telemetry.getSnapshot(1_800_000_000_000);
+
+    assert.equal(snapshot.p95LatencyAbove3Seconds, true);
+    assert.equal(snapshot.p95LatencyUpperBoundMs, null);
 });
 
 test('shipper map routes retain real polylines and recommend the quickest valid route', () => {

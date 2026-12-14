@@ -253,6 +253,16 @@ npm test
 
 Test suite hiện tại tập trung vào validation, access control, delivery estimate, route, OTP, Gemini, Cloudinary và serialization.
 
+## Giám sát API runtime
+
+Dashboard admin hiển thị request đã hoàn tất, lỗi HTTP 5xx, P95 độ trễ ước lượng, heap/RAM và uptime. Dữ liệu được lấy từ endpoint cần quyền admin:
+
+```text
+GET /api/admin/operations/telemetry
+```
+
+Metrics được tổng hợp trong bộ nhớ của từng Node.js process, trên cửa sổ 5 phút; bộ đếm và uptime bắt đầu lại sau khi process khởi động/deploy. P95 là cận trên ước lượng từ các bucket độ trễ, không phải percentile chính xác. Nếu deploy nhiều instance, dashboard hiện tại chỉ phản ánh instance nhận request của lần gọi đó, không gộp metrics giữa các instance. Đây là quan sát runtime cơ bản, không thay thế load test, giám sát tập trung hoặc hệ thống autoscaling.
+
 ## Deploy
 
 Ví dụ deploy backend trên Render:
