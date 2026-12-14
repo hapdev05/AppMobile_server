@@ -108,7 +108,8 @@ export const generateGeminiContent = async ({
     requestId,
     fetchImpl = fetch,
     maxTotalRequestMs = MAX_TOTAL_REQUEST_MS,
-    maxAttemptsPerModel = MAX_ATTEMPTS_PER_MODEL
+    maxAttemptsPerModel = MAX_ATTEMPTS_PER_MODEL,
+    maxAttemptRequestMs = 10000
 }) => {
     const startedAt = Date.now();
     const deadline = startedAt + maxTotalRequestMs;
@@ -132,7 +133,7 @@ export const generateGeminiContent = async ({
                         model: currentModel,
                         requestBody,
                         fetchImpl,
-                        timeoutMs: Math.min(10000, remainingMs)
+                        timeoutMs: Math.min(maxAttemptRequestMs, remainingMs)
                     }),
                     model: currentModel
                 };

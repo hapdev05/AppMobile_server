@@ -13,6 +13,7 @@ import { serializeUser } from '../src/utils/userSerialization.js';
 import { validateUserProfile } from '../src/utils/userProfileValidation.js';
 import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
+import { getSavedRecipientCoordinates } from '../src/utils/recipientLocation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { parseImageDataUrls } from '../src/utils/imageDataUrl.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
@@ -251,6 +252,63 @@ test('Gemini retries transient overload and fails over to another stable model',
     }
 });
 
+test('customer assistant tries the third model after provider overload followed by a timeout', async () => {
+    const previousApiKey = process.env.GEMINI_API_KEY;
+    const previousModel = process.env.GEMINI_MODEL;
+    const previousFetch = global.fetch;
+    const requestedModels = [];
+    try {
+        process.env.GEMINI_API_KEY = 'test-api-key';
+        delete process.env.GEMINI_MODEL;
+        global.fetch = async (input) => {
+            const model = new URL(input).pathname.match(/models\/([^:]+)/)?.[1];
+            requestedModels.push(model);
+            if (requestedModels.length === 1) {
+                return {
+                    ok: false,
+                    status: 503,
+                    headers: new Headers(),
+                    json: async () => ({
+                        error: { status: 'UNAVAILABLE', message: 'Temporary overload' }
+                    })
+                };
+            }
+            if (requestedModels.length === 2) {
+                const timeoutError = new Error('Request timed out');
+                timeoutError.name = 'TimeoutError';
+                throw timeoutError;
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    candidates: [{ content: { parts: [{ text: 'Đơn hàng đang được xử lý.' }] } }]
+                })
+            };
+        };
+
+        const answer = await generateOrderAssistantReply({
+            message: 'Đơn hàng của tôi thế nào?',
+            history: [],
+            orders: [],
+            requestId: 'customer-assistant-fallback-test'
+        });
+
+        assert.equal(answer, 'Đơn hàng đang được xử lý.');
+        assert.deepEqual(requestedModels, [
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-3.5-flash-lite'
+        ]);
+    } finally {
+        if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = previousApiKey;
+        if (previousModel === undefined) delete process.env.GEMINI_MODEL;
+        else process.env.GEMINI_MODEL = previousModel;
+        global.fetch = previousFetch;
+    }
+});
+
 test('Gemini does not retry or fail over for non-transient provider errors', async () => {
     let requestCount = 0;
     await assert.rejects(
@@ -350,6 +408,32 @@ test('order validation rejects missing data and non-positive prices', () => {
         }),
         /Missing recipient or sender information/
     );
+    assert.equal(
+        validateCreateOrderInput({
+            ...validOrder,
+            recipient: { ...validOrder.recipient, latitude: 10.8, longitude: 106.6 }
+        }),
+        null
+    );
+    assert.match(
+        validateCreateOrderInput({
+            ...validOrder,
+            recipient: { ...validOrder.recipient, latitude: 10.8 }
+        }),
+        /coordinates/
+    );
+});
+
+test('saved recipient coordinates accept supported shapes and reject out-of-range values', () => {
+    assert.deepEqual(
+        getSavedRecipientCoordinates({ latitude: '10.8', longitude: '106.6' }),
+        { latitude: 10.8, longitude: 106.6 }
+    );
+    assert.deepEqual(
+        getSavedRecipientCoordinates({ location: { lat: 10.8, long: 106.6 } }),
+        { latitude: 10.8, longitude: 106.6 }
+    );
+    assert.equal(getSavedRecipientCoordinates({ latitude: 91, longitude: 106.6 }), null);
 });
 
 test('order photos are stored in an order-specific Cloudinary folder', () => {
@@ -902,7 +986,50 @@ test('shipper geocoding uses OpenStreetMap and returns Vietnamese address fields
         );
         assert.equal(requestedUrls[0].url.searchParams.get('format'), 'jsonv2');
         assert.equal(requestedUrls[0].url.searchParams.get('accept-language'), 'vi');
+        assert.equal(requestedUrls[0].url.searchParams.get('countrycodes'), 'vn');
         assert.match(requestedUrls[0].options.headers['User-Agent'], /^SFlashDelivery\/1\.0/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('address geocoding reports not found without sending the address to another provider', async () => {
+    const originalFetch = global.fetch;
+    const requestedHosts = [];
+
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedHosts.push(url.hostname);
+        return { ok: true, json: async () => [] };
+    };
+
+    try {
+        await assert.rejects(
+            geocodeShipperAddress('Nominatim only geocoding test'),
+            (error) => error.code === 'LOCATION_NOT_FOUND'
+        );
+        assert.deepEqual(requestedHosts, ['nominatim.openstreetmap.org']);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('reverse geocoding does not send coordinates to another provider when unresolved', async () => {
+    const originalFetch = global.fetch;
+    const requestedHosts = [];
+
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedHosts.push(url.hostname);
+        return { ok: true, json: async () => ({ error: 'Unable to geocode' }) };
+    };
+
+    try {
+        await assert.rejects(
+            reverseGeocodeShipperLocation('10.7', '106.7'),
+            (error) => error.code === 'LOCATION_NOT_FOUND'
+        );
+        assert.deepEqual(requestedHosts, ['nominatim.openstreetmap.org']);
     } finally {
         global.fetch = originalFetch;
     }
@@ -948,6 +1075,41 @@ test('shipper directions request OSRM routes and never fabricate a route on prov
             getShipperDirections('10.1', '106.2', '10.2', '106.3'),
             { code: 'ROUTE_NOT_FOUND' }
         );
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('shipper directions try the alternate OSRM provider when the first reports NoRoute', async () => {
+    const originalFetch = global.fetch;
+    const requestedUrls = [];
+
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedUrls.push(url);
+        if (requestedUrls.length === 1) {
+            return { ok: true, json: async () => ({ code: 'NoRoute', routes: [] }) };
+        }
+        return {
+            ok: true,
+            json: async () => ({
+                code: 'Ok',
+                routes: [{
+                    distance: 1800,
+                    duration: 360,
+                    geometry: { coordinates: [[106.2, 10.1], [106.3, 10.2]] }
+                }]
+            })
+        };
+    };
+
+    try {
+        const result = await getShipperDirections('10.1', '106.2', '10.2', '106.3');
+        assert.deepEqual(requestedUrls.map((url) => url.hostname), [
+            'router.project-osrm.org',
+            'routing.openstreetmap.de'
+        ]);
+        assert.equal(result.routes[0].distanceMeters, 1800);
     } finally {
         global.fetch = originalFetch;
     }

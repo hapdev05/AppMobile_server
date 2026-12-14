@@ -56,8 +56,9 @@ export const generateOrderAssistantReply = async ({ message, history, orders, re
                 maxOutputTokens: 384
             }
         },
-        maxTotalRequestMs: 12000,
-        maxAttemptsPerModel: 1
+        maxTotalRequestMs: 22000,
+        maxAttemptsPerModel: 1,
+        maxAttemptRequestMs: 7000
     });
     const answer = result.candidates?.[0]?.content?.parts
         ?.filter((part) => part.thought !== true && typeof part.text === 'string')

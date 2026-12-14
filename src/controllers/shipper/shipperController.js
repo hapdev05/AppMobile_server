@@ -21,6 +21,7 @@ import {
     orderRouteStops,
     recommendRouteStops
 } from '../../services/shipperRoutePlanService.js';
+import { getSavedRecipientCoordinates } from '../../utils/recipientLocation.js';
 import {
     notifyCustomerOfOrderStatus,
     notifyAdminsOfOrderStatus
@@ -96,6 +97,41 @@ const updateShipperLocation = async (req, res) => {
         console.error('Error updating shipper location:', error);
         res.status(500).json({
             error: error.message || 'Không thể cập nhật vị trí'
+        });
+    }
+};
+
+const updateRecipientLocation = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const location = parseMapCoordinates(req.body?.latitude, req.body?.longitude);
+        const orderRef = db.ref(`orders/${orderId}`);
+        const snapshot = await orderRef.once('value');
+        const orderData = snapshot.val();
+
+        if (!orderData) {
+            return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+        }
+        if (!isOrderAssignedToShipper(orderData, req.user.idUser)) {
+            return res.status(403).json({ error: 'Bạn không được phân công cho đơn hàng này' });
+        }
+        if (!isRouteEligible(orderData)) {
+            return res.status(409).json({ error: 'Đơn hàng không còn trong ca giao hiện tại' });
+        }
+
+        await orderRef.child('recipient').update({
+            latitude: location.latitude,
+            longitude: location.longitude
+        });
+
+        return res.status(200).json({
+            message: 'Đã lưu vị trí người nhận',
+            location
+        });
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            error: error.message || 'Không thể lưu vị trí người nhận',
+            code: error.code || 'RECIPIENT_LOCATION_UPDATE_FAILED'
         });
     }
 };
@@ -248,22 +284,31 @@ const getShipperRoutePlan = async (req, res) => {
         );
 
         const geocodedStops = await Promise.all(activeEntries.map(async ([orderId, order]) => {
-            if (typeof order.recipient?.address !== 'string' || !order.recipient.address.trim()) {
+            const savedCoordinates = getSavedRecipientCoordinates(order.recipient);
+            if (!savedCoordinates &&
+                (typeof order.recipient?.address !== 'string' || !order.recipient.address.trim())) {
                 return {
                     orderId,
                     orderName: order.orderName || 'Đơn hàng',
+                    recipientAddress: order.recipient?.address || '',
                     error: 'Đơn hàng chưa có địa chỉ người nhận'
                 };
             }
 
             try {
-                const destination = await geocodeShipperAddress(order.recipient.address);
+                const destination = savedCoordinates
+                    ? {
+                        lat: savedCoordinates.latitude,
+                        long: savedCoordinates.longitude
+                    }
+                    : await geocodeShipperAddress(order.recipient.address);
                 const insight = slaByOrderId.get(String(orderId));
                 return {
                     orderId,
                     orderName: order.orderName || 'Đơn hàng',
                     status: order.status || 'Không rõ',
-                    recipientAddress: order.recipient.address,
+                    recipientAddress: order.recipient.address ||
+                        `Vị trí ghim (${destination.lat.toFixed(5)}, ${destination.long.toFixed(5)})`,
                     location: { latitude: destination.lat, longitude: destination.long },
                     expectedDeliveryAt: insight?.expectedDeliveryAt || null,
                     riskLevel: insight?.riskLevel || 'unknown',
@@ -273,6 +318,7 @@ const getShipperRoutePlan = async (req, res) => {
                 return {
                     orderId,
                     orderName: order.orderName || 'Đơn hàng',
+                    recipientAddress: order.recipient?.address || '',
                     error: error.message || 'Không thể xác định vị trí địa chỉ người nhận'
                 };
             }
@@ -358,7 +404,12 @@ const getShipperRoutePlan = async (req, res) => {
             segments,
             unroutableStops: geocodedStops
                 .filter((stop) => !stop.location)
-                .map(({ orderId, orderName, error }) => ({ orderId: String(orderId), orderName, error })),
+                .map(({ orderId, orderName, recipientAddress, error }) => ({
+                    orderId: String(orderId),
+                    orderName,
+                    recipientAddress,
+                    error
+                })),
             totalDistanceMeters,
             totalDurationSeconds: cumulativeDurationSeconds,
             progress: {
@@ -646,6 +697,7 @@ export {
     getAssignedOrders,
     getShipperRoutePlan,
     updateOrderStatus,
+    updateRecipientLocation,
     getOrderDetails,
     updateShipperLocation,
     updateShipperLocationPeriodic

@@ -13,7 +13,7 @@ Frontend tương ứng nằm trong thư mục [App_ghtk-main](../App_ghtk-main/)
 - Cloudinary
 - Gemini API
 - Expo Push Notifications
-- Nominatim và OSRM cho geocoding/routing
+- Nominatim cho geocoding và OSRM cho routing
 - Nodemon cho development
 
 > Dự án khai báo `socket.io` trong `package.json`, nhưng backend hiện tại chưa khởi tạo Socket.IO hoặc sử dụng realtime socket.
@@ -103,7 +103,9 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 
 `DELIVERY_OTP_SECRET` là tùy chọn; khi không có, backend dùng `JWT_SECRET`.
 
-`GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Khi model cấu hình không khả dụng, Gemini service có thể thử các model fallback.
+`GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Customer assistant dành tối đa 22 giây, tối đa 7 giây cho mỗi model và thử lần lượt các model dự phòng khi gặp timeout hoặc lỗi tạm thời từ provider.
+
+Địa chỉ người nhận được chọn trên bản đồ sẽ lưu cả tọa độ để tuyến shipper và bản đồ theo dõi không phải geocode lại. Đơn cũ chưa có tọa độ được tra bằng Nominatim; nếu không tìm thấy, shipper có thể ghim vị trí người nhận trên bản đồ một lần để bổ sung vào đơn. Routing đường bộ thử OSRM thứ hai khi provider đầu lỗi hoặc trả `NoRoute`.
 
 ### 4. Chạy backend
 

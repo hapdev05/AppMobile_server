@@ -2,6 +2,7 @@ import { db } from '../../config/firebase.js';
 import { geocodeShipperAddress } from '../../services/shipperMapService.js';
 import { getCustomerDeliveryOtp } from '../../services/deliveryOtpService.js';
 import { getOrdersForCustomer, isOrderOwnedByCustomer } from '../../utils/customerOrderAccess.js';
+import { getSavedRecipientCoordinates } from '../../utils/recipientLocation.js';
 
 // Lấy danh sách đơn hàng của khách hàng
 const getCustomerOrders = async (req, res) => {
@@ -96,11 +97,22 @@ const getCustomerOrderDestination = async (req, res) => {
             return res.status(403).json({ error: 'Bạn không có quyền xem đơn hàng này' });
         }
 
-        if (!order.recipient?.address) {
+        const savedCoordinates = getSavedRecipientCoordinates(order.recipient);
+        if (!savedCoordinates &&
+            (typeof order.recipient?.address !== 'string' || !order.recipient.address.trim())) {
             return res.status(422).json({ error: 'Đơn hàng chưa có địa chỉ người nhận' });
         }
 
-        const destination = await geocodeShipperAddress(order.recipient.address);
+        const destination = savedCoordinates
+            ? {
+                lat: savedCoordinates.latitude,
+                long: savedCoordinates.longitude,
+                address: order.recipient.address || '',
+                city: '',
+                country: 'Vietnam',
+                postalCode: ''
+            }
+            : await geocodeShipperAddress(order.recipient.address);
         return res.status(200).json(destination);
     } catch (error) {
         console.error('Customer order destination request failed:', error.code || error.message);

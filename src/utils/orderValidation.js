@@ -1,3 +1,5 @@
+import { getSavedRecipientCoordinates } from './recipientLocation.js';
+
 export const validateCreateOrderInput = ({ orderName, price, recipient, sender }) => {
     const missingFields = [];
     if (typeof orderName !== 'string' || !orderName.trim()) missingFields.push('orderName');
@@ -23,6 +25,18 @@ export const validateCreateOrderInput = ({ orderName, price, recipient, sender }
 
     if (!hasContactDetails(recipient) || !hasContactDetails(sender)) {
         return 'Missing recipient or sender information';
+    }
+
+    const hasRecipientCoordinates = [
+        recipient.latitude,
+        recipient.longitude,
+        recipient.lat,
+        recipient.long,
+        recipient.location,
+        recipient.coordinates
+    ].some((value) => value !== undefined && value !== null);
+    if (hasRecipientCoordinates && !getSavedRecipientCoordinates(recipient)) {
+        return 'Recipient coordinates must include a valid latitude and longitude.';
     }
 
     return null;

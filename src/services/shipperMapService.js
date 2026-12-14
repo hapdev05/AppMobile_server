@@ -135,6 +135,13 @@ const requestJson = async (url, timeoutMs = 15000) => {
     }
 };
 
+const cacheGeocodeResult = (key, result) => {
+    if (geocodeCache.size >= MAX_GEOCODE_CACHE_ENTRIES) {
+        geocodeCache.delete(geocodeCache.keys().next().value);
+    }
+    geocodeCache.set(key, result);
+};
+
 const requestNominatim = async (path, parameters, cacheKey) => {
     if (geocodeCache.has(cacheKey)) {
         return geocodeCache.get(cacheKey);
@@ -161,12 +168,8 @@ const requestNominatim = async (path, parameters, cacheKey) => {
             'accept-language': 'vi',
             ...parameters
         }).forEach(([key, value]) => url.searchParams.set(key, String(value)));
-        const result = await requestJson(url);
-
-        if (geocodeCache.size >= MAX_GEOCODE_CACHE_ENTRIES) {
-            geocodeCache.delete(geocodeCache.keys().next().value);
-        }
-        geocodeCache.set(cacheKey, result);
+        const result = await requestJson(url, 8000);
+        cacheGeocodeResult(cacheKey, result);
         return result;
     } finally {
         releaseRequest();
@@ -200,32 +203,40 @@ export const geocodeShipperAddress = async (address) => {
     }
 
     const normalizedAddress = address.trim();
-    const result = await requestNominatim(
+    const cacheKey = `resolved:search:${normalizedAddress.toLocaleLowerCase('vi')}`;
+    if (geocodeCache.has(cacheKey)) return geocodeCache.get(cacheKey);
+
+    const matches = await requestNominatim(
         'search',
-        { q: normalizedAddress, limit: 1 },
+        { q: normalizedAddress, limit: 1, countrycodes: 'vn' },
         `search:${normalizedAddress.toLocaleLowerCase('vi')}`
     );
-    const item = result[0];
-    if (!item) {
+    if (!matches[0]) {
         throw createMapError(404, 'LOCATION_NOT_FOUND', 'Không tìm thấy địa chỉ phù hợp');
     }
 
-    return normalizeGeocodeResult(item);
+    const result = normalizeGeocodeResult(matches[0]);
+    cacheGeocodeResult(cacheKey, result);
+    return result;
 };
 
 export const reverseGeocodeShipperLocation = async (latitudeValue, longitudeValue) => {
     const { latitude, longitude } = parseMapCoordinates(latitudeValue, longitudeValue);
-    const result = await requestNominatim(
+    const cacheKey = `resolved:reverse:${latitude.toFixed(5)},${longitude.toFixed(5)}`;
+    if (geocodeCache.has(cacheKey)) return geocodeCache.get(cacheKey);
+
+    const match = await requestNominatim(
         'reverse',
         { lat: latitude, lon: longitude, zoom: 18 },
         `reverse:${latitude.toFixed(5)},${longitude.toFixed(5)}`
     );
-
-    if (!result || result.error) {
+    if (!match || match.error) {
         throw createMapError(404, 'LOCATION_NOT_FOUND', 'Không tìm thấy địa chỉ cho vị trí này');
     }
 
-    return normalizeGeocodeResult(result);
+    const result = normalizeGeocodeResult(match);
+    cacheGeocodeResult(cacheKey, result);
+    return result;
 };
 
 export const buildShipperRouteOptions = (routes) =>
@@ -271,7 +282,6 @@ export const getShipperDirections = async (
 ) => {
     const origin = parseMapCoordinates(originLatitude, originLongitude);
     const destination = parseMapCoordinates(destinationLatitude, destinationLongitude);
-    let result;
     let lastError;
     for (const [index, osrmUrl] of OSRM_URLS.entries()) {
         const routeUrl = new URL(
@@ -283,8 +293,16 @@ export const getShipperDirections = async (
         routeUrl.searchParams.set('steps', 'false');
 
         try {
-            result = await requestJson(routeUrl, 8000);
-            break;
+            const result = await requestJson(routeUrl, 8000);
+            const routes = buildShipperRouteOptions(result.routes);
+            if (result.code === 'Ok' && routes.length > 0) {
+                return { routes };
+            }
+
+            lastError = createMapError(404, 'ROUTE_NOT_FOUND', 'Không tìm thấy tuyến đường phù hợp');
+            if (index < OSRM_URLS.length - 1) {
+                console.warn('OSRM route provider returned no route; trying fallback:', routeUrl.host);
+            }
         } catch (error) {
             lastError = error;
             if (error.code !== 'MAP_PROVIDER_UNAVAILABLE' || index === OSRM_URLS.length - 1) {
@@ -294,14 +312,5 @@ export const getShipperDirections = async (
         }
     }
 
-    if (!result) {
-        throw lastError;
-    }
-
-    const routes = buildShipperRouteOptions(result.routes);
-    if (result.code !== 'Ok' || routes.length === 0) {
-        throw createMapError(404, 'ROUTE_NOT_FOUND', 'Không tìm thấy tuyến đường phù hợp');
-    }
-
-    return { routes };
+    throw lastError || createMapError(404, 'ROUTE_NOT_FOUND', 'Không tìm thấy tuyến đường phù hợp');
 };
