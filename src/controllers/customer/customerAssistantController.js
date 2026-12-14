@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../../config/firebase.js';
 import { getOrdersForCustomer } from '../../utils/customerOrderAccess.js';
+import { buildAssistantOrderCards } from '../../utils/customerAssistantOrders.js';
 import { generateOrderAssistantReply } from '../../services/orderAssistantService.js';
 import { DEFAULT_GEMINI_MODEL } from '../../services/geminiApiService.js';
 
@@ -34,7 +35,8 @@ const askOrderAssistant = async (req, res) => {
     try {
         const snapshot = await db.ref('orders').once('value');
         const customerOrders = getOrdersForCustomer(snapshot.val(), req.user);
-        const safeOrders = customerOrders.slice(-20).map((order) => ({
+        const assistantOrders = customerOrders.slice(0, 20);
+        const safeOrders = assistantOrders.map((order) => ({
             orderId: order.orderId,
             orderName: order.orderName,
             price: order.price,
@@ -50,6 +52,7 @@ const askOrderAssistant = async (req, res) => {
             orders: safeOrders,
             requestId
         });
+        const relatedOrders = buildAssistantOrderCards(message, answer, assistantOrders);
 
         console.info('[Gemini][customer-assistant] request succeeded', JSON.stringify({
             requestId,
@@ -57,7 +60,7 @@ const askOrderAssistant = async (req, res) => {
             elapsedMs: Date.now() - requestStartedAt,
             geminiDurationMs: Date.now() - phaseStartedAt
         }));
-        return res.status(200).json({ answer });
+        return res.status(200).json({ answer, relatedOrders });
     } catch (error) {
         const isNotConfigured = error.code === 'AI_NOT_CONFIGURED';
         const diagnostic = {

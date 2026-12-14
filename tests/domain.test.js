@@ -9,6 +9,7 @@ import {
     getOrdersForCustomer,
     isOrderOwnedByCustomer
 } from '../src/utils/customerOrderAccess.js';
+import { buildAssistantOrderCards } from '../src/utils/customerAssistantOrders.js';
 import { serializeUser } from '../src/utils/userSerialization.js';
 import { validateUserProfile } from '../src/utils/userProfileValidation.js';
 import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
@@ -363,6 +364,42 @@ test('customer order access scopes new orders by id and legacy orders by email o
         ['owned', 'legacyEmail', 'legacyUsername']
     );
     assert.deepEqual(getOrdersForCustomer(null, customer), []);
+});
+
+test('assistant order cards only include referenced customer orders and their safe photo', () => {
+    const orders = [
+        {
+            orderId: '203',
+            orderName: 'Gói hàng mới nhất',
+            status: 'Đang giao',
+            price: 25000,
+            packagePhotos: ['https://images.example.com/order-203.jpg']
+        },
+        {
+            orderId: '202',
+            orderName: 'Gói hàng cũ',
+            status: 'Đã giao',
+            price: 18000,
+            packagePhotos: ['data:image/png;base64,private']
+        }
+    ];
+
+    assert.deepEqual(
+        buildAssistantOrderCards('Đơn gần nhất của tôi thế nào?', 'Đơn #203 đang được giao.', orders),
+        [{
+            orderId: '203',
+            orderName: 'Gói hàng mới nhất',
+            status: 'Đang giao',
+            price: 25000,
+            createdAt: null,
+            imageUrl: 'https://images.example.com/order-203.jpg'
+        }]
+    );
+    assert.deepEqual(
+        buildAssistantOrderCards('Cho xem các đơn đã giao', '', orders).map((order) => order.orderId),
+        ['202']
+    );
+    assert.deepEqual(buildAssistantOrderCards('Phí giao hàng tính thế nào?', '', orders), []);
 });
 
 test('user serialization never exposes the stored password', () => {
