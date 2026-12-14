@@ -1,274 +1,291 @@
-# MDSHOP: Full Stack Ecommerce Mobile and Web Backend Documentation
+# Backend SFlash
 
-MDSHOP is a full-stack ecommerce and delivery application using a React Native/Expo frontend and Node.js/Express backend. This folder contains the API, Firebase Realtime Database integration, Cloudinary image storage and OpenStreetMap/OSRM routing services.
+Backend REST API cho hệ thống vận chuyển và giao hàng SFlash, được xây dựng bằng Node.js, Express và Firebase Realtime Database. Đây là ứng dụng quản lý đơn vận chuyển: khách hàng tạo đơn từ thông tin người gửi/người nhận, admin xác nhận và phân công shipper, shipper theo dõi tuyến và cập nhật trạng thái giao hàng. Backend cũng hỗ trợ JWT theo vai trò, bản đồ, thông báo Expo, upload ảnh kiện hàng và trợ lý AI.
 
-The frontend is in [App_ghtk-main](../App_ghtk-main/).
+Frontend tương ứng nằm trong thư mục [App_ghtk-main](../App_ghtk-main/).
 
-## Features
+## Công nghệ
 
-### Customer
-
-- Register, login and update customer profiles.
-- Browse products, manage the cart and create orders.
-- Track order status and shipper location.
-- Upload package photos and receive notifications.
-- Ask the customer order assistant about the user's own orders.
-
-### Shipper
-
-- View assigned orders and route suggestions.
-- Send foreground GPS locations.
-- Geocode and reverse-geocode addresses.
-- Complete deliveries with photos and OTP verification.
-
-### Admin
-
-- Manage users, products and orders.
-- Monitor SLA risk and delivery-area hotspots.
-- Use route estimates and read-only Copilot insights.
-- Connect to the responsive admin web interface.
-
-## Technology Stack
-
-### Backend Libraries
-
-- Node.js
-- Express
-- Firebase Admin SDK
-- Firebase Realtime Database
-- JWT
+- Node.js ESM (`"type": "module"`)
+- Express 4
+- Firebase Admin SDK và Realtime Database
+- JWT Bearer Authentication
 - Cloudinary
 - Gemini API
-- Socket.IO
-- Expo Push notifications
-- OpenStreetMap Nominatim
-- OSRM
-- Nodemon
+- Expo Push Notifications
+- Nominatim và OSRM cho geocoding/routing
+- Nodemon cho development
 
-## Requirements
+> Dự án khai báo `socket.io` trong `package.json`, nhưng backend hiện tại chưa khởi tạo Socket.IO hoặc sử dụng realtime socket.
 
-- Node.js 22.13 or newer
+## Yêu cầu
+
+- Node.js 18 trở lên; khuyến nghị Node.js 20 hoặc mới hơn
 - npm
-- A Firebase project with Realtime Database
-- A Firebase service-account key
-- Optional: Cloudinary account
-- Optional: Gemini API key
-- Optional: Render or another Node.js hosting provider
+- Firebase project có Realtime Database
+- Firebase service-account JSON
+- Tùy chọn: Cloudinary account
+- Tùy chọn: Gemini API key
 
-## Project Structure
+## Cấu trúc thư mục
 
 ```text
 AppMobile_server-main/
-  server.js
-  package.json
-  .env.example
-  src/
-    config/
-    controllers/
-    middleware/
-    models/
-    routes/
-    services/
-    utils/
-  tests/
+├── server.js
+├── package.json
+├── package-lock.json
+├── .env.example
+├── src/
+│   ├── config/
+│   ├── controllers/
+│   ├── middleware/
+│   ├── models/
+│   ├── routes/
+│   ├── services/
+│   ├── utils/
+│   └── data/img/
+└── tests/
+    └── domain.test.js
 ```
 
-## Backend Setup
+## Cài đặt local
 
-### 1. Prepare Firebase
-
-Create or select a Firebase project and enable Realtime Database.
-
-Create a service-account key in Firebase Console and save it here:
-
-```text
-src/config/firebaseServiceAccountKey.json
-```
-
-Do not commit this file. If a key is exposed or committed, revoke it and create a replacement.
-
-### 2. Configure environment variables
-
-Copy the environment template:
-
-```powershell
-cd "E:\ĐNT\AppMobile_server-main"
-Copy-Item .env.example .env
-```
-
-Fill in `.env`:
-
-```env
-PORT=3000
-FIREBASE_DATABASE_URL=https://<project-id>-default-rtdb.firebaseio.com
-FIREBASE_SERVICE_ACCOUNT_PATH=./src/config/firebaseServiceAccountKey.json
-JWT_SECRET=<long-random-secret>
-# DELIVERY_OTP_SECRET=<optional-dedicated-otp-secret>
-CLOUDINARY_CLOUD_NAME=<cloud-name>
-CLOUDINARY_API_KEY=<api-key>
-CLOUDINARY_API_SECRET=<api-secret>
-GEMINI_API_KEY=<gemini-api-key>
-GEMINI_MODEL=gemini-3.8-flash
-# NOMINATIM_CONTACT_EMAIL=<optional-contact-email>
-```
-
-Generate a JWT secret:
-
-```powershell
-node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
-```
-
-Keep API secrets in this backend only. Never place them in `App_ghtk-main/.env`.
-
-Cloudinary is used for package photos and delivery proof. Gemini is optional for the order assistant and admin Copilot. Nominatim and OSRM are public services with usage limits and are intended for low-volume testing.
-
-## Starting the Backend
-
-Install dependencies:
+### 1. Cài dependencies
 
 ```powershell
 cd "E:\ĐNT\AppMobile_server-main"
 npm ci
 ```
 
-Start normally:
+### 2. Cấu hình Firebase
+
+Tạo service account trong Firebase Console, sau đó lưu key tại:
+
+```text
+src/config/firebaseServiceAccountKey.json
+```
+
+Key mặc định được đọc theo `FIREBASE_SERVICE_ACCOUNT_PATH`; nếu biến này không được đặt, backend tìm key tại đường dẫn trên.
+
+Không commit file key. Nếu key bị lộ, revoke key cũ và tạo key mới.
+
+### 3. Tạo file môi trường
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Nội dung `.env`:
+
+```env
+PORT=3000
+
+FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
+FIREBASE_SERVICE_ACCOUNT_PATH=./src/config/firebaseServiceAccountKey.json
+
+JWT_SECRET=replace_with_a_long_random_secret
+# DELIVERY_OTP_SECRET=replace_with_another_long_random_secret
+
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
+# NOMINATIM_CONTACT_EMAIL=you@example.com
+```
+
+Tạo JWT secret ngẫu nhiên:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
+```
+
+`DELIVERY_OTP_SECRET` là tùy chọn; khi không có, backend dùng `JWT_SECRET`.
+
+`GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Khi model cấu hình không khả dụng, Gemini service có thể thử các model fallback.
+
+### 4. Chạy backend
+
+Chạy bình thường:
 
 ```powershell
 npm start
 ```
 
-Start with automatic restart:
+Chạy với Nodemon:
 
 ```powershell
 npm run dev
 ```
 
-Verify the server:
+Backend lắng nghe `0.0.0.0:PORT`; `PORT` mặc định là `3000`.
+
+Kiểm tra server:
 
 ```powershell
 curl.exe http://localhost:3000/
 ```
 
-Expected response:
+Phản hồi:
 
 ```json
 {"message":"Welcome to the server"}
 ```
 
-The server listens on `0.0.0.0` and uses `PORT`, with `3000` as the local default.
-
 ## API Routes
 
-Main route groups:
+Tất cả route đều nằm dưới prefix `/api`, trừ route test `/` và static `/data/img`.
 
-| Route | Purpose |
-|---|---|
-| `POST /api/register`, `POST /api/login` | Account registration and login |
-| `/api/orders` | Customer order operations |
-| `/api/user/*` | Customer and shipper profiles |
-| `/api/customer/*` | Customer orders, maps and assistant |
-| `/api/shipper/*` | Shipper assignments, maps and delivery |
-| `/api/admin/*` | Product, order and admin operations |
+### Xác thực
 
-The API root is available at `/api`. The frontend should set `EXPO_PUBLIC_API_URL` to the backend origin without `/api`.
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `POST` | `/api/register` | Public |
+| `POST` | `/api/login` | Public |
+| `GET` | `/api/users` | Admin |
+| `PUT` | `/api/user/role` | Admin |
 
-## Testing Instructions
+### Đơn hàng
 
-Run the Node test suite:
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `POST` | `/api/orders` | Authenticated user |
+
+### Khách hàng
+
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `GET` | `/api/customer/orders` | Customer |
+| `GET` | `/api/customer/orders/:orderId` | Customer |
+| `GET` | `/api/customer/orders/:orderId/estimate` | Customer |
+| `GET` | `/api/customer/orders/:orderId/destination` | Customer |
+| `GET` | `/api/customer/orders/:orderId/shipper-location` | Customer |
+| `POST` | `/api/customer/assistant` | Customer |
+| `PUT` | `/api/customer/push-token` | Customer |
+| `DELETE` | `/api/customer/push-token` | Customer |
+| `GET` | `/api/customer/location/geocode` | Customer |
+| `GET` | `/api/customer/location/reverse-geocode` | Customer |
+
+### Shipper
+
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `GET` | `/api/shipper/orders` | Shipper |
+| `GET` | `/api/shipper/orders/:orderId` | Shipper |
+| `POST` | `/api/shipper/route-plan` | Shipper |
+| `PUT` | `/api/shipper/orders/:orderId/status` | Shipper |
+| `PUT` | `/api/shipper/orders/:orderId/location` | Shipper |
+| `PUT` | `/api/shipper/location/current` | Shipper |
+| `GET` | `/api/shipper/map/geocode` | Shipper |
+| `GET` | `/api/shipper/map/reverse-geocode` | Shipper |
+| `GET` | `/api/shipper/map/directions` | Shipper |
+| `PUT` | `/api/shipper/push-token` | Shipper |
+| `DELETE` | `/api/shipper/push-token` | Shipper |
+
+### Quản trị viên
+
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `GET` | `/api/admin/users` | Admin |
+| `PUT` | `/api/admin/user/role` | Admin |
+| `DELETE` | `/api/admin/user` | Admin |
+| `GET` | `/api/admin/orders` | Admin |
+| `GET` | `/api/admin/orders/:orderId/estimate` | Admin |
+| `PUT` | `/api/admin/order/:orderId/status` | Admin |
+| `POST` | `/api/admin/orders/:orderId/cancel` | Admin |
+| `PUT` | `/api/admin/order/:orderId/assign` | Admin |
+| `GET` | `/api/admin/dashboard/stats` | Admin |
+| `GET` | `/api/admin/insights/sla` | Admin |
+| `POST` | `/api/admin/copilot/query` | Admin |
+| `PUT` | `/api/admin/push-token` | Admin |
+| `DELETE` | `/api/admin/push-token` | Admin |
+
+### Hồ sơ người dùng
+
+| Method | Endpoint | Quyền |
+|---|---|---|
+| `GET` | `/api/user/customer/info` | Customer |
+| `GET` | `/api/user/customer/profile` | Customer |
+| `PUT` | `/api/user/customer/profile` | Customer |
+| `GET` | `/api/user/shipper/info` | Shipper |
+| `GET` | `/api/user/shipper/profile` | Shipper |
+| `PUT` | `/api/user/shipper/profile` | Shipper |
+
+Các request được bảo vệ gửi JWT:
+
+```http
+Authorization: Bearer <jwt-token>
+```
+
+Ảnh lưu trong `src/data/img` có thể truy cập bằng:
+
+```text
+http://localhost:3000/data/img/<ten-file>
+```
+
+## Kết nối frontend
+
+Trong `App_ghtk-main/.env` đặt backend origin, không kèm `/api`:
+
+```env
+EXPO_PUBLIC_API_URL=http://<ip-may-tinh>:3000
+```
+
+Lấy IPv4 trên Windows:
+
+```powershell
+ipconfig
+```
+
+- Máy web chạy cùng máy backend: có thể dùng `http://localhost:3000`
+- Máy điện thoại thật: dùng IPv4 của máy chạy backend
+- Frontend tự thêm `/api` bằng `src/config/api.config.ts`
+
+## Test
+
+Chạy test domain bằng Node test runner:
 
 ```powershell
 cd "E:\ĐNT\AppMobile_server-main"
 npm test
 ```
 
-Start the backend and test the main route:
+Test suite hiện tại tập trung vào validation, access control, delivery estimate, route, OTP, Gemini, Cloudinary và serialization.
 
-```powershell
-npm start
-curl.exe http://localhost:3000/
-```
+## Deploy
 
-Then follow [the frontend testing guide](../App_ghtk-main/README.md).
+Ví dụ deploy backend trên Render:
 
-## Connect the Frontend
+1. Không commit `.env` hoặc `firebaseServiceAccountKey.json`.
+2. Tạo Web Service mới và trỏ Root Directory tới `AppMobile_server-main` nếu project là monorepo.
+3. Build command: `npm ci`
+4. Start command: `npm start`
+5. Render cung cấp `PORT`; không cần đặt cứng public port.
 
-After starting the backend locally, set `App_ghtk-main/.env`:
-
-```env
-EXPO_PUBLIC_API_URL=http://<computer-ipv4>:3000
-```
-
-Find the IPv4 address:
-
-```powershell
-ipconfig
-```
-
-For Expo web running on the same computer, `http://localhost:3000` is valid. For a physical phone, use the computer IPv4 address, not `localhost`.
-
-The frontend appends `/api` automatically. Do not set a URL ending in `/api`.
-
-## Deploy on Render
-
-1. Push the repository to GitHub without `.env` or `firebaseServiceAccountKey.json`.
-2. In Render, select **New → Web Service**.
-3. Set the repository Root Directory:
-   - Backend-only repository: leave the Root Directory empty.
-   - Monorepo: use `AppMobile_server-main`.
-4. Use Node runtime.
-5. Set Build Command to `npm ci`.
-6. Set Start Command to `npm start`.
-7. Select the Free instance only if it meets the demo requirements.
-
-### Add Firebase credentials on Render
-
-Do not upload the JSON key to GitHub. In Render Environment:
-
-1. Add a Secret File named `firebaseServiceAccountKey.json`.
-2. Paste the current service-account JSON.
-3. Add:
+Tạo Secret File trên Render với tên `firebaseServiceAccountKey.json`, sau đó đặt:
 
 ```text
 FIREBASE_SERVICE_ACCOUNT_PATH=/etc/secrets/firebaseServiceAccountKey.json
 ```
 
-### Add environment variables on Render
+Các biến môi trường production:
 
-| Key | Value |
+| Key | Bắt buộc |
 |---|---|
-| `FIREBASE_DATABASE_URL` | Firebase Realtime Database URL |
-| `FIREBASE_SERVICE_ACCOUNT_PATH` | `/etc/secrets/firebaseServiceAccountKey.json` |
-| `JWT_SECRET` | A long random production secret |
-| `DELIVERY_OTP_SECRET` | Optional dedicated HMAC secret |
-| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
-| `CLOUDINARY_API_KEY` | Cloudinary API key |
-| `CLOUDINARY_API_SECRET` | Cloudinary API secret |
-| `GEMINI_API_KEY` | Gemini API key |
-| `GEMINI_MODEL` | Optional, defaults to `gemini-3.8-flash` |
-| `NOMINATIM_CONTACT_EMAIL` | Optional contact email |
+| `FIREBASE_DATABASE_URL` | Có |
+| `FIREBASE_SERVICE_ACCOUNT_PATH` | Có |
+| `JWT_SECRET` | Có |
+| `DELIVERY_OTP_SECRET` | Không |
+| `CLOUDINARY_CLOUD_NAME` | Không |
+| `CLOUDINARY_API_KEY` | Không |
+| `CLOUDINARY_API_SECRET` | Không |
+| `GEMINI_API_KEY` | Không |
+| `GEMINI_MODEL` | Không |
+| `NOMINATIM_CONTACT_EMAIL` | Không |
 
-Render supplies `PORT`; do not define a fixed public port in the service.
+Sau deploy, root service phải trả:
 
-After deploying, open:
-
-```text
-https://<service-name>.onrender.com/
+```json
+{"message":"Welcome to the server"}
 ```
-
-The root should return `{"message":"Welcome to the server"}`. Render Free services may take time to wake after inactivity.
-
-Set the frontend deployed environment to the same HTTPS origin:
-
-```env
-EXPO_PUBLIC_API_URL=https://<service-name>.onrender.com
-```
-
-## Security and Operation Notes
-
-- Never commit `.env`, Firebase service-account JSON or API secrets.
-- Revoke credentials if they are exposed.
-- CORS currently allows all origins; restrict origins before public production use.
-- Render Free may sleep and is not suitable for uptime-critical production.
-- Firebase passwords and authentication practices must be reviewed before using real user data.
-- Delivery OTP, Firebase, Cloudinary and Gemini secrets must remain server-side.
-- Public Nominatim and OSRM services have rate limits and no production SLA.
