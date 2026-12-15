@@ -33,11 +33,19 @@ import {
     notifyAdminsOfOrderStatus
 } from '../../services/orderNotificationService.js';
 import {
+    acquireDeliveryFailureLock,
     commitDeliveryFailureTransaction,
+    isDeliveryFailureLockActive,
+    releaseDeliveryFailureLock,
     validateDeliveryFailure
 } from '../../services/deliveryFailureService.js';
 
 const NEAR_ARRIVAL_DISTANCE_METERS = 500;
+
+const isDeliveryFailureLocked = async (orderId) => {
+    const snapshot = await db.ref(`deliveryFailureLocks/${orderId}`).once('value');
+    return isDeliveryFailureLockActive(snapshot.val());
+};
 
 const isValidCoordinate = (value, min, max) => {
     if (value === null || value === undefined || value === '') {
@@ -122,6 +130,12 @@ const updateShipperLocation = async (req, res) => {
                 error: 'Bạn không được phân công cho đơn hàng này'
             });
         }
+        if (await isDeliveryFailureLocked(orderId)) {
+            return res.status(200).json({
+                message: 'Tạm hoãn cập nhật GPS trong lúc lưu báo cáo sự cố',
+                deferred: true
+            });
+        }
 
         // Cập nhật vị trí shipper
         await orderRef.update({
@@ -156,6 +170,12 @@ const updateRecipientLocation = async (req, res) => {
         }
         if (!isOrderAssignedToShipper(orderData, req.user.idUser)) {
             return res.status(403).json({ error: 'Bạn không được phân công cho đơn hàng này' });
+        }
+        if (await isDeliveryFailureLocked(orderId)) {
+            return res.status(409).json({
+                error: 'Đang ghi nhận báo cáo sự cố cho đơn này. Vui lòng đợi hoàn tất.',
+                code: 'DELIVERY_FAILURE_IN_PROGRESS'
+            });
         }
         if (!isRouteEligible(orderData)) {
             return res.status(409).json({ error: 'Đơn hàng không còn trong ca giao hiện tại' });
@@ -228,6 +248,7 @@ const updateShipperLocationPeriodic = async (req, res) => {
                     getOrderStatusCategory(orderData.status) === 'shipping') {
                     const orderRef = db.ref(`orders/${orderId}`);
                     updatePromises.push((async () => {
+                        if (await isDeliveryFailureLocked(orderId)) return false;
                         await orderRef.update({
                             shipperLocation: {
                                 latitude: locationData.latitude,
@@ -236,17 +257,16 @@ const updateShipperLocationPeriodic = async (req, res) => {
                             }
                         });
                         void checkNearArrival(orderId, orderData, locationData, orderRef);
+                        return true;
                     })());
                 }
             });
             
-            if (updatePromises.length > 0) {
-                await Promise.all(updatePromises);
-            }
         }
 
         // Trả về kết quả thành công
-        const updatedCount = updatePromises.length;
+        const updateResults = await Promise.all(updatePromises);
+        const updatedCount = updateResults.filter(Boolean).length;
         
         res.status(200).json({
             message: 'Đã cập nhật vị trí shipper thành công',
@@ -488,6 +508,12 @@ const updateOrderStatus = async (req, res) => {
                 error: 'You are not assigned to this order'
             });
         }
+        if (await isDeliveryFailureLocked(orderId)) {
+            return res.status(409).json({
+                error: 'Đang ghi nhận báo cáo sự cố cho đơn này. Vui lòng đợi hoàn tất.',
+                code: 'DELIVERY_FAILURE_IN_PROGRESS'
+            });
+        }
 
         const currentCategory = getOrderStatusCategory(orderData.status);
         if (nextStatus === 'Đang giao' && !['pending', 'shipping'].includes(currentCategory)) {
@@ -638,6 +664,13 @@ const updateOrderStatus = async (req, res) => {
             }
         }
 
+        if (await isDeliveryFailureLocked(orderId)) {
+            return res.status(409).json({
+                error: 'Đang ghi nhận báo cáo sự cố cho đơn này. Vui lòng đợi hoàn tất.',
+                code: 'DELIVERY_FAILURE_IN_PROGRESS'
+            });
+        }
+
         await orderRef.update(orderUpdate);
         if (nextStatus === 'Đã giao') {
             try {
@@ -664,6 +697,8 @@ const updateOrderStatus = async (req, res) => {
 };
 
 const reportDeliveryFailure = async (req, res) => {
+    let failureLockRef = null;
+    let failureLockToken = null;
     try {
         const { orderId } = req.params;
         const { reason, note, failurePhoto } = req.body || {};
@@ -722,6 +757,39 @@ const reportDeliveryFailure = async (req, res) => {
             }
         }
 
+        failureLockRef = db.ref(`deliveryFailureLocks/${orderId}`);
+        failureLockToken = failureId;
+        const acquiredLock = await acquireDeliveryFailureLock(failureLockRef, {
+            shipperId: req.user.idUser,
+            token: failureLockToken
+        });
+        if (!acquiredLock) {
+            failureLockRef = null;
+            failureLockToken = null;
+            return res.status(409).json({
+                error: 'Đang có báo cáo sự cố khác được ghi nhận cho đơn này. Vui lòng đợi rồi thử lại.',
+                code: 'DELIVERY_FAILURE_IN_PROGRESS'
+            });
+        }
+
+        const latestSnapshot = await orderRef.once('value');
+        const latestOrder = latestSnapshot.val();
+        if (!latestOrder) {
+            return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+        }
+        if (!isOrderAssignedToShipper(latestOrder, req.user.idUser)) {
+            return res.status(409).json({
+                error: 'Đơn đã được phân công lại. Danh sách đơn hàng đã được cập nhật.',
+                code: 'ORDER_REASSIGNED'
+            });
+        }
+        if (getOrderStatusCategory(latestOrder.status) !== 'shipping') {
+            return res.status(409).json({
+                error: `Đơn hiện không còn ở trạng thái đang giao (${latestOrder.status || 'không xác định'}). Danh sách đơn hàng đã được cập nhật.`,
+                code: 'ORDER_STATUS_CHANGED'
+            });
+        }
+
         const failedAt = Date.now();
         const failure = {
             ...failureDetails,
@@ -752,9 +820,10 @@ const reportDeliveryFailure = async (req, res) => {
             });
         }
         if (commitResult.outcome === 'conflict') {
-            console.warn('Delivery failure transaction could not commit after retry:', {
+            console.warn('Delivery failure transaction could not commit after lock and retries:', {
                 orderId,
-                code: 'ORDER_STATE_CONFLICT'
+                code: 'ORDER_STATE_CONFLICT',
+                attempts: commitResult.attempts
             });
             return res.status(409).json({
                 error: 'Đơn liên tục được cập nhật vị trí nên chưa ghi nhận được sự cố. Danh sách đã được làm mới, vui lòng gửi lại.',
@@ -774,6 +843,17 @@ const reportDeliveryFailure = async (req, res) => {
             error: error.message || 'Không thể ghi nhận sự cố giao hàng',
             code: error.code || 'DELIVERY_FAILURE_REPORT_FAILED'
         });
+    } finally {
+        if (failureLockRef && failureLockToken) {
+            try {
+                await releaseDeliveryFailureLock(failureLockRef, failureLockToken);
+            } catch (error) {
+                console.error('Unable to release delivery failure lock:', {
+                    orderId: req.params.orderId,
+                    code: error.code || 'DELIVERY_FAILURE_LOCK_RELEASE_FAILED'
+                });
+            }
+        }
     }
 };
 

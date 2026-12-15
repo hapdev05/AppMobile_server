@@ -5,6 +5,7 @@ import {
     notifyAdminsOfOrderStatus,
     notifyShipperOfAssignment
 } from '../../services/orderNotificationService.js';
+import { isDeliveryFailureLockActive } from '../../services/deliveryFailureService.js';
 import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 
 // Lấy danh sách tất cả users
@@ -239,6 +240,14 @@ const assignShipper = async (req, res) => {
         if (!snapshot.exists()) {
             return res.status(404).json({
                 error: 'Order not found'
+            });
+        }
+
+        const failureLockSnapshot = await db.ref(`deliveryFailureLocks/${orderId}`).once('value');
+        if (isDeliveryFailureLockActive(failureLockSnapshot.val())) {
+            return res.status(409).json({
+                error: 'Đang ghi nhận báo cáo sự cố cho đơn này. Vui lòng đợi hoàn tất rồi phân công lại.',
+                code: 'DELIVERY_FAILURE_IN_PROGRESS'
             });
         }
 

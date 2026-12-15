@@ -130,7 +130,7 @@ test('customer assistant ignores Gemini thought parts and cleans markdown from u
         };
 
         const answer = await generateOrderAssistantReply({
-            message: 'Đơn của tôi thế nào?',
+            message: 'Tôi cần hướng dẫn sử dụng dịch vụ.',
             history: [],
             orders: []
         });
@@ -144,14 +144,13 @@ test('customer assistant ignores Gemini thought parts and cleans markdown from u
                 }]
             })
         });
-        const malformedAnswer = await generateOrderAssistantReply({
-            message: 'Đơn gần nhất của tôi đang ở đâu?',
-            history: [],
-            orders: [{ orderId: '203', status: 'Đang giao' }]
-        });
-        assert.equal(
-            malformedAnswer,
-            'Đơn gần nhất của bạn là #203, hiện có trạng thái "Đang giao". Mở thẻ đơn bên dưới để xem chi tiết.'
+        await assert.rejects(
+            generateOrderAssistantReply({
+                message: 'Tôi cần hướng dẫn sử dụng dịch vụ.',
+                history: [],
+                orders: []
+            }),
+            { code: 'AI_EMPTY_RESPONSE' }
         );
 
         global.fetch = async () => ({
@@ -170,6 +169,53 @@ test('customer assistant ignores Gemini thought parts and cleans markdown from u
             }),
             { code: 'AI_EMPTY_RESPONSE' }
         );
+    } finally {
+        if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = previousApiKey;
+        global.fetch = previousFetch;
+    }
+});
+
+test('customer assistant answers order status, matching orders, and fee questions without Gemini', async () => {
+    const previousApiKey = process.env.GEMINI_API_KEY;
+    const previousFetch = global.fetch;
+    try {
+        delete process.env.GEMINI_API_KEY;
+        let fetchCalled = false;
+        global.fetch = async () => {
+            fetchCalled = true;
+            throw new Error('Gemini should not be needed for deterministic customer queries');
+        };
+        const orders = [
+            { orderId: '203', status: 'Đang giao', price: 25000 },
+            { orderId: '202', status: 'Đã giao', price: 18000 }
+        ];
+
+        assert.match(
+            await generateOrderAssistantReply({
+                message: 'Đơn gần nhất của tôi đang ở đâu?',
+                history: [],
+                orders
+            }),
+            /#203.*Đang giao/
+        );
+        assert.match(
+            await generateOrderAssistantReply({
+                message: 'Tôi muốn xem các đơn đang giao',
+                history: [],
+                orders
+            }),
+            /1 đơn phù hợp.*#203: Đang giao/
+        );
+        assert.match(
+            await generateOrderAssistantReply({
+                message: 'Phí giao hàng được tính thế nào?',
+                history: [],
+                orders
+            }),
+            /khoảng cách, trọng lượng và kích thước/
+        );
+        assert.equal(fetchCalled, false);
     } finally {
         if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
         else process.env.GEMINI_API_KEY = previousApiKey;
@@ -315,7 +361,7 @@ test('customer assistant tries the third model after provider overload followed 
         };
 
         const answer = await generateOrderAssistantReply({
-            message: 'Đơn hàng của tôi thế nào?',
+            message: 'Hướng dẫn chung về dịch vụ vận chuyển',
             history: [],
             orders: [],
             requestId: 'customer-assistant-fallback-test'
@@ -327,7 +373,7 @@ test('customer assistant tries the third model after provider overload followed 
             'gemini-3.6-flash',
             'gemini-3.5-flash-lite'
         ]);
-        assert.deepEqual(requestedTimeouts, [2800, 2800, 2800]);
+        assert.deepEqual(requestedTimeouts, [4500, 4500, 4500]);
     } finally {
         AbortSignal.timeout = previousTimeout;
         if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;

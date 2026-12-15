@@ -44,7 +44,7 @@ const askOrderAssistant = async (req, res) => {
             createdAt: order.createdAt
         }));
 
-        phase = 'calling_gemini';
+        phase = 'answering_customer_question';
         phaseStartedAt = Date.now();
         const answer = await generateOrderAssistantReply({
             message,
@@ -54,11 +54,11 @@ const askOrderAssistant = async (req, res) => {
         });
         const relatedOrders = buildAssistantOrderCards(message, answer, assistantOrders);
 
-        console.info('[Gemini][customer-assistant] request succeeded', JSON.stringify({
+        console.info('[customer-assistant] request succeeded', JSON.stringify({
             requestId,
             timestamp: new Date().toISOString(),
             elapsedMs: Date.now() - requestStartedAt,
-            geminiDurationMs: Date.now() - phaseStartedAt
+            answerDurationMs: Date.now() - phaseStartedAt
         }));
         return res.status(200).json({ answer, relatedOrders });
     } catch (error) {
@@ -81,7 +81,7 @@ const askOrderAssistant = async (req, res) => {
             phaseDurationMs: Date.now() - phaseStartedAt
         };
         console.error(
-            isNotConfigured ? '[Gemini][customer-assistant] not configured' : '[Gemini][customer-assistant] request failed',
+            isNotConfigured ? '[customer-assistant] AI not configured' : '[customer-assistant] request failed',
             JSON.stringify(diagnostic)
         );
 

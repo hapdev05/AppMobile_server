@@ -1,6 +1,30 @@
 import { getOrderStatusCategory } from '../utils/orderStatus.js';
 import { isOrderAssignedToShipper } from '../utils/shipperOrderAccess.js';
 
+const DELIVERY_FAILURE_LOCK_TTL_MS = 2 * 60 * 1000;
+
+export const isDeliveryFailureLockActive = (lock, now = Date.now()) =>
+    Boolean(lock && Number.isFinite(Number(lock.expiresAt)) && Number(lock.expiresAt) > now);
+
+export const acquireDeliveryFailureLock = async (lockRef, { shipperId, token, now = Date.now() }) => {
+    const lock = {
+        shipperId,
+        token,
+        createdAt: now,
+        expiresAt: now + DELIVERY_FAILURE_LOCK_TTL_MS
+    };
+    const transaction = await lockRef.transaction((currentLock) =>
+        isDeliveryFailureLockActive(currentLock, now) ? undefined : lock
+    );
+    return transaction.committed ? lock : null;
+};
+
+export const releaseDeliveryFailureLock = async (lockRef, token) => {
+    await lockRef.transaction((currentLock) =>
+        currentLock?.token === token ? null : undefined
+    );
+};
+
 export const DELIVERY_FAILURE_REASONS = Object.freeze({
     recipient_unavailable: 'Người nhận không liên lạc được',
     wrong_address: 'Sai hoặc thiếu địa chỉ',
@@ -79,5 +103,5 @@ export const commitDeliveryFailureTransaction = async ({
         }
     }
 
-    return { outcome: 'conflict', transaction };
+    return { outcome: 'conflict', transaction, attempts: maxAttempts };
 };

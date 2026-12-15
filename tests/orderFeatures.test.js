@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     DELIVERY_FAILURE_REASONS,
+    acquireDeliveryFailureLock,
     commitDeliveryFailureTransaction,
+    isDeliveryFailureLockActive,
+    releaseDeliveryFailureLock,
     validateDeliveryFailure
 } from '../src/services/deliveryFailureService.js';
 import {
@@ -31,6 +34,37 @@ test('delivery failure reports accept only known reasons and bounded notes', () 
         () => validateDeliveryFailure({ reason: 'other', note: 'x'.repeat(501) }),
         { code: 'INVALID_DELIVERY_FAILURE_NOTE' }
     );
+});
+
+test('delivery failure lock prevents concurrent location/status writes and releases by token', async () => {
+    let currentLock = null;
+    const lockRef = {
+        transaction: async (update) => {
+            const nextLock = update(currentLock);
+            if (nextLock === undefined) return { committed: false };
+            currentLock = nextLock;
+            return { committed: true };
+        }
+    };
+
+    const firstLock = await acquireDeliveryFailureLock(lockRef, {
+        shipperId: 12,
+        token: 'failure-1',
+        now: 1000
+    });
+    const concurrentLock = await acquireDeliveryFailureLock(lockRef, {
+        shipperId: 13,
+        token: 'failure-2',
+        now: 1001
+    });
+
+    assert.equal(isDeliveryFailureLockActive(currentLock, 1002), true);
+    assert.equal(firstLock.token, 'failure-1');
+    assert.equal(concurrentLock, null);
+    await releaseDeliveryFailureLock(lockRef, 'failure-2');
+    assert.equal(currentLock.token, 'failure-1');
+    await releaseDeliveryFailureLock(lockRef, 'failure-1');
+    assert.equal(currentLock, null);
 });
 
 test('delivery failure retries when the assigned shipping order changes during location updates', async () => {
