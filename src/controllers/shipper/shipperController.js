@@ -723,7 +723,7 @@ const reportDeliveryFailure = async (req, res) => {
             shipperId: req.user.idUser,
             createdAt: new Date(failedAt).toISOString()
         };
-        const transaction = await orderRef.transaction((currentOrder) => {
+        const commitFailure = () => orderRef.transaction((currentOrder) => {
             if (
                 !currentOrder ||
                 getOrderStatusCategory(currentOrder.status) !== 'shipping' ||
@@ -742,13 +742,42 @@ const reportDeliveryFailure = async (req, res) => {
                 }
             };
         });
+
+        let transaction = await commitFailure();
         if (!transaction.committed) {
+            const latestSnapshot = await orderRef.once('value');
+            const latestOrder = latestSnapshot.val();
+            if (!latestOrder) {
+                return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+            }
+            if (!isOrderAssignedToShipper(latestOrder, req.user.idUser)) {
+                return res.status(409).json({
+                    error: 'Đơn đã được phân công lại. Danh sách đơn hàng đã được cập nhật.',
+                    code: 'ORDER_REASSIGNED'
+                });
+            }
+            if (getOrderStatusCategory(latestOrder.status) !== 'shipping') {
+                return res.status(409).json({
+                    error: `Đơn hiện không còn ở trạng thái đang giao (${latestOrder.status || 'không xác định'}). Danh sách đơn hàng đã được cập nhật.`,
+                    code: 'ORDER_STATUS_CHANGED'
+                });
+            }
+
+            transaction = await commitFailure();
+        }
+        if (!transaction.committed) {
+            console.warn('Delivery failure transaction could not commit after retry:', {
+                orderId,
+                code: 'ORDER_STATE_CONFLICT'
+            });
             return res.status(409).json({
-                error: 'Đơn hàng vừa thay đổi. Vui lòng tải lại trước khi báo sự cố.'
+                error: 'Đơn đang được cập nhật. Danh sách đã được làm mới, vui lòng thử gửi lại.',
+                code: 'ORDER_STATE_CONFLICT'
             });
         }
 
-        void notifyCustomerOfOrderStatus(orderData, 'Giao thất bại');
+        const committedOrder = transaction.snapshot.val();
+        void notifyCustomerOfOrderStatus(committedOrder, 'Giao thất bại');
         void notifyAdminsOfOrderStatus(orderId, 'Giao thất bại');
         return res.status(200).json({
             message: 'Đã ghi nhận sự cố giao hàng',

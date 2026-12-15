@@ -1,15 +1,8 @@
 import { db } from '../../config/firebase.js';
 import { getDeliveryEstimate, isLocationFresh } from '../../services/deliveryEstimateService.js';
 import { isOrderOwnedByCustomer } from '../../utils/customerOrderAccess.js';
-
-const ACTIVE_DELIVERY_STATUSES = new Set([
-    'approved',
-    'delivering',
-    'shipped',
-    'shipping',
-    'đang giao',
-    'đang vận chuyển'
-]);
+import { getOrderStatusCategory } from '../../utils/orderStatus.js';
+import { getSavedRecipientCoordinates } from '../../utils/recipientLocation.js';
 
 const getOrderDeliveryEstimate = async (req, res) => {
     try {
@@ -25,16 +18,20 @@ const getOrderDeliveryEstimate = async (req, res) => {
             return res.status(403).json({ error: 'Bạn không có quyền xem đơn hàng này' });
         }
 
-        if (!ACTIVE_DELIVERY_STATUSES.has(String(order.status || '').toLowerCase())) {
+        if (getOrderStatusCategory(order.status) !== 'shipping') {
             return res.status(409).json({
                 error: 'Đơn hàng chưa ở trạng thái đang giao'
             });
         }
 
-        if (!order.recipient?.address || !order.shipperLocation?.updatedAt ||
+        const hasRecipientDestination = getSavedRecipientCoordinates(order.recipient) ||
+            (typeof order.recipient?.address === 'string' && order.recipient.address.trim());
+        if (!hasRecipientDestination || !order.shipperLocation?.updatedAt ||
             !isLocationFresh(order.shipperLocation.updatedAt)) {
             return res.status(409).json({
-                error: 'Chưa có vị trí shipper mới để ước tính thời gian giao'
+                error: hasRecipientDestination
+                    ? 'Chưa có vị trí shipper mới để ước tính thời gian giao'
+                    : 'Đơn hàng chưa có địa chỉ hoặc tọa độ người nhận'
             });
         }
 
@@ -53,13 +50,31 @@ const getOrderDeliveryEstimate = async (req, res) => {
         }
         if (error.code === 'MAP_PROVIDER_RATE_LIMITED') {
             return res.status(429).json({
-                error: 'Dịch vụ bản đồ đang giới hạn yêu cầu. Vui lòng thử lại sau'
+                error: 'Dịch vụ bản đồ đang giới hạn yêu cầu. Vui lòng thử lại sau',
+                code: error.code
             });
         }
 
-        console.error('Delivery estimate request failed:', error.code || error.message);
+        console.error('Delivery estimate request failed:', {
+            orderId: String(req.params.orderId),
+            code: error.code || 'DELIVERY_ESTIMATE_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError'
+        });
+        if (error.code === 'ROUTE_NOT_FOUND') {
+            return res.status(422).json({
+                error: 'Không tìm thấy tuyến đường từ vị trí hiện tại. Kiểm tra GPS shipper và địa chỉ nhận.',
+                code: error.code
+            });
+        }
+        if (error.code === 'MAP_PROVIDER_UNAVAILABLE') {
+            return res.status(503).json({
+                error: 'Dịch vụ tính tuyến đường đang tạm thời không phản hồi. Vui lòng thử lại sau.',
+                code: error.code
+            });
+        }
         return res.status(502).json({
-            error: 'Không thể lấy tuyến đường lúc này. Vui lòng thử lại sau.'
+            error: 'Dịch vụ bản đồ chưa trả được tuyến đường hợp lệ. Vui lòng thử lại sau.',
+            code: error.code || 'DELIVERY_ESTIMATE_FAILED'
         });
     }
 };
