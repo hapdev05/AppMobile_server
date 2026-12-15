@@ -38,6 +38,18 @@ export const notifyCustomerOfOrderStatus = (order, status) => {
     return sendSafely(task, 'status_changed', order.orderId);
 };
 
+export const notifyCustomerOfNearArrival = (order) => {
+    const task = sendExpoPushNotifications(
+        [order.customerEmail],
+        {
+            title: 'Shipper sắp đến',
+            body: `Shipper của đơn #${order.orderId} sắp đến địa chỉ giao hàng.`,
+            data: { screen: 'OrderDetailScreen', orderId: String(order.orderId) }
+        }
+    );
+    return sendSafely(task, 'near_arrival', order.orderId);
+};
+
 export const notifyShipperOfAssignment = (shipperId, orderId) => {
     const task = db.ref('users').once('value').then((snapshot) => {
         const users = snapshot.val() || {};

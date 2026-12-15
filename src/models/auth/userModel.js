@@ -14,7 +14,7 @@ const getNextUserId = async () => {
     return nextId;
 };
 
-const createUser = async (userName, firebaseUid, email, password, role = 'customer') => {
+const createUser = async (userName, firebaseUid, email, role = 'customer') => {
     try {
         const idUser = await getNextUserId();
         const encodedEmail = encodeEmail(email);
@@ -25,7 +25,6 @@ const createUser = async (userName, firebaseUid, email, password, role = 'custom
             firebaseUid: firebaseUid,
             userName: userName,
             email: email,
-            password: password,
             role: role, // Mặc định là customer
             status: 'active',
             createdAt: new Date().toISOString()
@@ -41,29 +40,39 @@ const createUser = async (userName, firebaseUid, email, password, role = 'custom
 };
 
 const loginUser = {
-    async findByUsernameAndPassword(username, password) {
+    async findByUsername(username) {
         try {
             const usersRef = db.ref('users');
             const snapshot = await usersRef.once('value');
             const users = snapshot.val();
             
             if (!users) {
-                throw new Error('Invalid username or password');
+                const error = new Error('Invalid username or password');
+                error.code = 'INVALID_CREDENTIALS';
+                throw error;
             }
 
-            for (const key in users) {
-                const user = users[key];
-                if (user.userName === username && user.password === password) {
-                    return user;
+            for (const [key, user] of Object.entries(users)) {
+                if (user.userName === username) {
+                    const safeUser = { ...user };
+                    delete safeUser.password;
+                    return { ...safeUser, databaseKey: key };
                 }
             }
             
-            throw new Error('Invalid username or password');
+            const error = new Error('Invalid username or password');
+            error.code = 'INVALID_CREDENTIALS';
+            throw error;
         } catch (error) {
             console.error("Error:", error);
             throw error;
         }
     }
+};
+
+const removeLegacyPassword = async (email) => {
+    const encodedEmail = encodeEmail(email);
+    await db.ref(`users/${encodedEmail}/password`).remove();
 };
 
 const updateUserRole = async (email, newRole) => {
@@ -139,6 +148,7 @@ const getAllUsers = async () => {
 export default {
     createUser,
     loginUser,
+    removeLegacyPassword,
     updateUserRole,
     getUserProfile,
     updateUserProfile,

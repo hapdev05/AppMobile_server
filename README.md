@@ -82,6 +82,7 @@ PORT=3000
 
 FIREBASE_DATABASE_URL=https://your-project-default-rtdb.firebaseio.com
 FIREBASE_SERVICE_ACCOUNT_PATH=./src/config/firebaseServiceAccountKey.json
+FIREBASE_WEB_API_KEY=<firebase-web-api-key>
 
 JWT_SECRET=replace_with_a_long_random_secret
 # DELIVERY_OTP_SECRET=replace_with_another_long_random_secret
@@ -102,6 +103,22 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
 `DELIVERY_OTP_SECRET` là tùy chọn; khi không có, backend dùng `JWT_SECRET`.
+
+`FIREBASE_WEB_API_KEY` được dùng để kiểm tra mật khẩu qua Firebase Authentication. Lấy key tại **Firebase Console → Project settings → General → Web API Key**; có thể cần bật Identity Toolkit API trong Google Cloud. Mật khẩu chỉ được gửi tới Firebase Authentication qua HTTPS, không được ghi vào Realtime Database. Không dùng API key này thay cho service-account credential.
+
+Tài khoản cũ có thể còn trường `password` dạng văn bản trong Realtime Database. Trước tiên chạy kiểm tra chỉ đọc:
+
+```powershell
+npm run migrate:remove-plaintext-passwords
+```
+
+Sau khi xem kết quả dry run và sao lưu Realtime Database, chạy migration thực tế:
+
+```powershell
+npm run migrate:remove-plaintext-passwords -- --apply
+```
+
+Ở chế độ xem trước, script thống kê các tài khoản cần liên kết/tạo trong Firebase Authentication nhưng không thay đổi dữ liệu. Khi chạy `--apply`, tài khoản thiếu trong Firebase Authentication sẽ được tạo bằng email/mật khẩu legacy hiện có, sau đó UID được lưu vào hồ sơ và trường `password` bị xóa. Các bản ghi thiếu email/mật khẩu hợp lệ hoặc có lỗi xác thực được giữ lại để xử lý thủ công. Script không in email hay mật khẩu ra log. Kiểm tra số bản ghi bị bỏ qua/lỗi sau khi áp dụng; các bản ghi đó vẫn cần xử lý thủ công.
 
 `GEMINI_MODEL` là tùy chọn và mặc định là `gemini-3.8-flash`. Customer assistant dành tối đa 9 giây, tối đa 2,8 giây cho mỗi model và thử lần lượt các model dự phòng khi gặp timeout hoặc lỗi tạm thời từ provider.
 
@@ -161,6 +178,7 @@ Tất cả route đều nằm dưới prefix `/api`, trừ route test `/` và st
 | `GET` | `/api/customer/orders` | Customer |
 | `GET` | `/api/customer/orders/:orderId` | Customer |
 | `GET` | `/api/customer/orders/:orderId/estimate` | Customer |
+| `POST` | `/api/customer/orders/:orderId/review` | Customer, sau khi giao |
 | `GET` | `/api/customer/orders/:orderId/destination` | Customer |
 | `GET` | `/api/customer/orders/:orderId/shipper-location` | Customer |
 | `POST` | `/api/customer/assistant` | Customer |
@@ -177,6 +195,7 @@ Tất cả route đều nằm dưới prefix `/api`, trừ route test `/` và st
 | `GET` | `/api/shipper/orders/:orderId` | Shipper |
 | `POST` | `/api/shipper/route-plan` | Shipper |
 | `PUT` | `/api/shipper/orders/:orderId/status` | Shipper |
+| `POST` | `/api/shipper/orders/:orderId/delivery-failure` | Shipper được phân công |
 | `PUT` | `/api/shipper/orders/:orderId/location` | Shipper |
 | `PUT` | `/api/shipper/location/current` | Shipper |
 | `GET` | `/api/shipper/map/geocode` | Shipper |
@@ -193,6 +212,7 @@ Tất cả route đều nằm dưới prefix `/api`, trừ route test `/` và st
 | `PUT` | `/api/admin/user/role` | Admin |
 | `DELETE` | `/api/admin/user` | Admin |
 | `GET` | `/api/admin/orders` | Admin |
+| `GET` | `/api/admin/reviews` | Admin |
 | `GET` | `/api/admin/orders/:orderId/estimate` | Admin |
 | `PUT` | `/api/admin/order/:orderId/status` | Admin |
 | `POST` | `/api/admin/orders/:orderId/cancel` | Admin |

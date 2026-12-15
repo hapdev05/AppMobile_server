@@ -2,19 +2,23 @@ import admin from "../../config/firebase.js"
 import userModel from "../../models/auth/userModel.js"
 import jwt from 'jsonwebtoken'
 import dotenv from 'dotenv'
+import { verifyFirebasePassword } from '../../services/firebasePasswordAuthService.js';
 
 // Cấu hình dotenv
 dotenv.config();
 
 const register = async (req, res) => {
+    let userRecord;
+    let userProfileSaved = false;
     try {
         const { userName, email, password } = req.body;
-        const userRecord = await admin.auth().createUser({
+        userRecord = await admin.auth().createUser({
             email: email,
             password: password,
             displayName: userName
         });
-        await userModel.createUser(userName, userRecord.uid, email, password);
+        await userModel.createUser(userName, userRecord.uid, email);
+        userProfileSaved = true;
         res.status(201).json({
             message: "Create account successful!",
             user: {
@@ -24,7 +28,18 @@ const register = async (req, res) => {
             }
         });
     } catch (error) {
-        console.error('Error creating user:', error);
+        if (userRecord && !userProfileSaved) {
+            try {
+                await admin.auth().deleteUser(userRecord.uid);
+            } catch (cleanupError) {
+                console.error('Unable to roll back Firebase Auth registration:', {
+                    code: cleanupError.code || 'FIREBASE_USER_CLEANUP_FAILED'
+                });
+            }
+        }
+        console.error('Error creating user:', {
+            code: error.code || 'USER_REGISTRATION_FAILED'
+        });
         res.status(400).json({
             error: error.message || 'Failed to create user'
         });
@@ -39,7 +54,17 @@ const login = async (req, res) => {
         });
     }
     try {
-        const userLogin = await userModel.loginUser.findByUsernameAndPassword(userName, password);
+        const userLogin = await userModel.loginUser.findByUsername(userName);
+        const authenticatedUser = await verifyFirebasePassword(userLogin.email, password);
+        if (
+            authenticatedUser.email.toLowerCase() !== userLogin.email.toLowerCase() ||
+            (userLogin.firebaseUid && authenticatedUser.firebaseUid !== userLogin.firebaseUid)
+        ) {
+            const error = new Error('Invalid username or password');
+            error.code = 'INVALID_CREDENTIALS';
+            throw error;
+        }
+        await userModel.removeLegacyPassword(userLogin.email);
         
         // Tạo JWT token
         const token = jwt.sign(
@@ -63,9 +88,16 @@ const login = async (req, res) => {
             }
         });
     } catch (error) {
-        console.error('Error logging in:', error);
-        res.status(400).json({
-            error: error.message || 'Failed to login'
+        const isInvalidCredentials = error.code === 'INVALID_CREDENTIALS';
+        console.error('Error logging in:', {
+            code: error.code || 'LOGIN_FAILED'
+        });
+        res.status(isInvalidCredentials ? 401 : error.code?.startsWith('FIREBASE_AUTH_') ? 503 : 500).json({
+            error: isInvalidCredentials
+                ? 'Tên đăng nhập hoặc mật khẩu không đúng'
+                : error.code === 'FIREBASE_AUTH_NOT_CONFIGURED'
+                    ? 'Máy chủ chưa cấu hình xác thực Firebase'
+                    : 'Không thể đăng nhập lúc này'
         });
     }
 };

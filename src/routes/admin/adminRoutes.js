@@ -4,6 +4,7 @@ import { getDashboardStats } from '../../controllers/admin/adminDashboardControl
 import { askAdminCopilot, getSlaDashboard } from '../../controllers/admin/adminInsightsController.js';
 import { getAdminOrderDeliveryEstimate } from '../../controllers/admin/adminDeliveryEstimateController.js';
 import { getApiTelemetry } from '../../controllers/admin/adminTelemetryController.js';
+import { getAdminOrderReviews } from '../../controllers/admin/adminReviewController.js';
 import { registerPushToken, deletePushToken } from '../../controllers/user/pushTokenController.js';
 
 import { checkAdmin } from '../../middleware/authMiddleware.js';
@@ -19,6 +20,7 @@ routerAdmin.delete('/user', checkAdmin, deleteUser);
 
 // Order management routes
 routerAdmin.get('/orders', checkAdmin, getAllOrders);
+routerAdmin.get('/reviews', checkAdmin, getAdminOrderReviews);
 routerAdmin.get('/orders/:orderId/estimate', checkAdmin, getAdminOrderDeliveryEstimate);
 routerAdmin.put('/order/:orderId/status', checkAdmin, approveOrder);
 routerAdmin.post('/orders/:orderId/cancel', checkAdmin, cancelOrder);

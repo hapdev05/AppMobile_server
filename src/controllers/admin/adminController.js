@@ -5,6 +5,7 @@ import {
     notifyAdminsOfOrderStatus,
     notifyShipperOfAssignment
 } from '../../services/orderNotificationService.js';
+import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 
 // Lấy danh sách tất cả users
 const getAllUsers = async (req, res) => {
@@ -241,19 +242,29 @@ const assignShipper = async (req, res) => {
             });
         }
 
-        await orderRef.update({
+        const orderUpdate = {
             shipperId: shipperId,
             shipperName: shipper.userName || '',
             shipperPhone: shipper.phone || '',
             shipperContactResolved: true,
             shipperAssignedAt: Date.now(),
+            nearArrivalNotifiedAt: null,
             shipperLocation: {
                 latitude: null,
                 longitude: null,
                 updatedAt: null
             }
-        });
+        };
+        if (getOrderStatusCategory(snapshot.val().status) === 'failed') {
+            orderUpdate.status = 'Đã xác nhận';
+            orderUpdate.statusUpdatedAt = Date.now();
+        }
+        await orderRef.update(orderUpdate);
         void notifyShipperOfAssignment(shipperId, orderId);
+        void notifyCustomerOfOrderStatus(
+            { ...snapshot.val(), orderId, customerEmail: snapshot.val().customerEmail },
+            'Đã có shipper nhận đơn'
+        );
         res.status(200).json({
             message: 'Shipper assigned successfully'
         });

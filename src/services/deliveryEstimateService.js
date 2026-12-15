@@ -1,4 +1,5 @@
 import { geocodeShipperAddress, getShipperDirections } from './shipperMapService.js';
+import { getSavedRecipientCoordinates } from '../utils/recipientLocation.js';
 
 export const isLocationFresh = (updatedAt, now = Date.now()) => {
     const timestamp = typeof updatedAt === 'number' ? updatedAt : Date.parse(updatedAt);
@@ -59,23 +60,26 @@ export const getDeliveryEstimate = async ({ order, now = Date.now() }) => {
         throw error;
     }
 
-    let destination;
-    try {
-        destination = await geocodeShipperAddress(order.recipient.address);
-    } catch (error) {
-        if (error.code === 'LOCATION_NOT_FOUND') {
-            const destinationError = new Error('Recipient address could not be located');
-            destinationError.code = 'DESTINATION_NOT_FOUND';
-            throw destinationError;
+    let destination = getSavedRecipientCoordinates(order.recipient);
+    if (!destination) {
+        try {
+            const geocoded = await geocodeShipperAddress(order.recipient.address);
+            destination = { latitude: geocoded.lat, longitude: geocoded.long };
+        } catch (error) {
+            if (error.code === 'LOCATION_NOT_FOUND') {
+                const destinationError = new Error('Recipient address could not be located');
+                destinationError.code = 'DESTINATION_NOT_FOUND';
+                throw destinationError;
+            }
+            throw error;
         }
-        throw error;
     }
 
     const { routes } = await getShipperDirections(
         latitude,
         longitude,
-        destination.lat,
-        destination.long
+        destination.latitude,
+        destination.longitude
     );
     const options = buildRouteOptions(routes, now);
     if (options.length === 0) {

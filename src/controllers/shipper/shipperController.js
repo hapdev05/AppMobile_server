@@ -2,7 +2,10 @@ import { db } from '../../config/firebase.js';
 import { isOrderAssignedToShipper } from '../../utils/shipperOrderAccess.js';
 import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 import { parseImageDataUrl } from '../../utils/imageDataUrl.js';
-import { getDeliveryProofUploadOptions } from '../../utils/orderPhotoStorage.js';
+import {
+    getDeliveryFailureUploadOptions,
+    getDeliveryProofUploadOptions
+} from '../../utils/orderPhotoStorage.js';
 import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
 import { getOrderSlaInsights } from '../../services/orderSlaService.js';
 import {
@@ -25,8 +28,12 @@ import {
 import { getSavedRecipientCoordinates } from '../../utils/recipientLocation.js';
 import {
     notifyCustomerOfOrderStatus,
+    notifyCustomerOfNearArrival,
     notifyAdminsOfOrderStatus
 } from '../../services/orderNotificationService.js';
+import { validateDeliveryFailure } from '../../services/deliveryFailureService.js';
+
+const NEAR_ARRIVAL_DISTANCE_METERS = 500;
 
 const isValidCoordinate = (value, min, max) => {
     if (value === null || value === undefined || value === '') {
@@ -35,6 +42,36 @@ const isValidCoordinate = (value, min, max) => {
 
     const coordinate = Number(value);
     return Number.isFinite(coordinate) && coordinate >= min && coordinate <= max;
+};
+
+const checkNearArrival = async (orderId, orderData, locationData, orderRef) => {
+    try {
+        const savedCoordinates = getSavedRecipientCoordinates(orderData.recipient);
+        const destination = savedCoordinates ||
+            (orderData.recipient?.address
+                ? await geocodeShipperAddress(orderData.recipient.address).then(
+                    ({ lat, long }) => ({ latitude: lat, longitude: long })
+                )
+                : null);
+        if (!destination || getDistanceMeters(locationData, destination) >
+            NEAR_ARRIVAL_DISTANCE_METERS) {
+            return;
+        }
+
+        const notificationState = await orderRef
+            .child('nearArrivalNotifiedAt')
+            .transaction((currentValue) =>
+                currentValue == null ? locationData.updatedAt : undefined
+            );
+        if (notificationState.committed) {
+            void notifyCustomerOfNearArrival({ orderId, ...orderData });
+        }
+    } catch (error) {
+        console.warn('Unable to evaluate near-arrival notification:', {
+            orderId,
+            code: error.code || 'NEAR_ARRIVAL_CHECK_FAILED'
+        });
+    }
 };
 
 const isRouteEligible = (order) => {
@@ -186,14 +223,16 @@ const updateShipperLocationPeriodic = async (req, res) => {
                 if (isOrderAssignedToShipper(orderData, shipperId) &&
                     getOrderStatusCategory(orderData.status) === 'shipping') {
                     const orderRef = db.ref(`orders/${orderId}`);
-                    // Cập nhật vị trí shipper trong đơn hàng với đúng cấu trúc
-                    updatePromises.push(orderRef.update({
-                        shipperLocation: {
-                            latitude: locationData.latitude,
-                            longitude: locationData.longitude,
-                            updatedAt: locationData.updatedAt
-                        }
-                    }));
+                    updatePromises.push((async () => {
+                        await orderRef.update({
+                            shipperLocation: {
+                                latitude: locationData.latitude,
+                                longitude: locationData.longitude,
+                                updatedAt: locationData.updatedAt
+                            }
+                        });
+                        void checkNearArrival(orderId, orderData, locationData, orderRef);
+                    })());
                 }
             });
             
@@ -618,6 +657,111 @@ const updateOrderStatus = async (req, res) => {
     }
 };
 
+const reportDeliveryFailure = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const { reason, note, failurePhoto } = req.body || {};
+        const failureDetails = validateDeliveryFailure({ reason, note });
+        const orderRef = db.ref(`orders/${orderId}`);
+        const snapshot = await orderRef.once('value');
+        const orderData = snapshot.val();
+
+        if (!orderData) {
+            return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+        }
+        if (!isOrderAssignedToShipper(orderData, req.user.idUser)) {
+            return res.status(403).json({ error: 'Bạn không được phân công cho đơn hàng này' });
+        }
+        if (getOrderStatusCategory(orderData.status) !== 'shipping') {
+            return res.status(409).json({
+                error: 'Chỉ có thể báo giao thất bại cho đơn đang giao'
+            });
+        }
+
+        const failureRef = orderRef.child('deliveryFailures').push();
+        const failureId = failureRef.key;
+        let photoUrl = null;
+        if (failurePhoto !== undefined && failurePhoto !== null && failurePhoto !== '') {
+            let parsedPhoto;
+            try {
+                parsedPhoto = parseImageDataUrl(failurePhoto, 5 * 1024 * 1024);
+            } catch (error) {
+                return res.status(400).json({
+                    error: error.message || 'Ảnh sự cố không hợp lệ',
+                    code: error.code || 'INVALID_DELIVERY_FAILURE_PHOTO'
+                });
+            }
+
+            try {
+                photoUrl = await uploadCloudinaryImage({
+                    ...parsedPhoto,
+                    orderId,
+                    photoIndex: 0,
+                    uploadOptions: getDeliveryFailureUploadOptions(orderId, failureId),
+                    credentials: {
+                        cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+                        api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+                        api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+                    }
+                });
+            } catch (error) {
+                console.error('Delivery failure photo upload failed:', {
+                    orderId,
+                    code: error.code || 'DELIVERY_FAILURE_UPLOAD_FAILED',
+                    errorName: error instanceof Error ? error.name : 'UnknownError'
+                });
+                return res.status(error.code === 'CLOUDINARY_NOT_CONFIGURED' ? 503 : 502).json({
+                    error: 'Không thể lưu ảnh sự cố. Vui lòng thử lại.'
+                });
+            }
+        }
+
+        const failedAt = Date.now();
+        const failure = {
+            ...failureDetails,
+            photoUrl,
+            shipperId: req.user.idUser,
+            createdAt: new Date(failedAt).toISOString()
+        };
+        const transaction = await orderRef.transaction((currentOrder) => {
+            if (
+                !currentOrder ||
+                getOrderStatusCategory(currentOrder.status) !== 'shipping' ||
+                !isOrderAssignedToShipper(currentOrder, req.user.idUser)
+            ) {
+                return undefined;
+            }
+            return {
+                ...currentOrder,
+                status: 'Giao thất bại',
+                statusUpdatedAt: failedAt,
+                latestDeliveryFailureId: failureId,
+                deliveryFailures: {
+                    ...(currentOrder.deliveryFailures || {}),
+                    [failureId]: failure
+                }
+            };
+        });
+        if (!transaction.committed) {
+            return res.status(409).json({
+                error: 'Đơn hàng vừa thay đổi. Vui lòng tải lại trước khi báo sự cố.'
+            });
+        }
+
+        void notifyCustomerOfOrderStatus(orderData, 'Giao thất bại');
+        void notifyAdminsOfOrderStatus(orderId, 'Giao thất bại');
+        return res.status(200).json({
+            message: 'Đã ghi nhận sự cố giao hàng',
+            failure
+        });
+    } catch (error) {
+        return res.status(error.code?.startsWith('INVALID_DELIVERY_FAILURE_') ? 400 : 500).json({
+            error: error.message || 'Không thể ghi nhận sự cố giao hàng',
+            code: error.code || 'DELIVERY_FAILURE_REPORT_FAILED'
+        });
+    }
+};
+
 // Xem chi tiết đơn hàng
 const getOrderDetails = async (req, res) => {
     try {
@@ -671,6 +815,7 @@ export {
     getAssignedOrders,
     getShipperRoutePlan,
     updateOrderStatus,
+    reportDeliveryFailure,
     updateRecipientLocation,
     getOrderDetails,
     updateShipperLocation,

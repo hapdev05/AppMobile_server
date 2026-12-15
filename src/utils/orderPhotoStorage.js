@@ -11,3 +11,10 @@ export const getDeliveryProofUploadOptions = (orderId) => ({
     overwrite: false,
     resource_type: 'image'
 });
+
+export const getDeliveryFailureUploadOptions = (orderId, failureId) => ({
+    folder: `ghtk/delivery-failure/${orderId}`,
+    public_id: `failure-${failureId}`,
+    overwrite: false,
+    resource_type: 'image'
+});
