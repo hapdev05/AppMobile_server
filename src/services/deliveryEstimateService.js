@@ -40,6 +40,23 @@ export const buildRouteOptions = (routes, now = Date.now()) => {
     }));
 };
 
+export const resolveRecipientCoordinates = async (recipient) => {
+    const savedCoordinates = getSavedRecipientCoordinates(recipient);
+    if (savedCoordinates) return savedCoordinates;
+
+    if (typeof recipient?.address !== 'string' || !recipient.address.trim()) {
+        const error = new Error('Recipient address could not be located');
+        error.code = 'DESTINATION_NOT_FOUND';
+        throw error;
+    }
+
+    const geocoded = await geocodeShipperAddress(recipient.address);
+    return {
+        latitude: geocoded.lat,
+        longitude: geocoded.long
+    };
+};
+
 const parseCoordinate = (value) => {
     if ((typeof value !== 'number' && typeof value !== 'string') ||
         (typeof value === 'string' && !value.trim())) {
@@ -60,19 +77,16 @@ export const getDeliveryEstimate = async ({ order, now = Date.now() }) => {
         throw error;
     }
 
-    let destination = getSavedRecipientCoordinates(order.recipient);
-    if (!destination) {
-        try {
-            const geocoded = await geocodeShipperAddress(order.recipient.address);
-            destination = { latitude: geocoded.lat, longitude: geocoded.long };
-        } catch (error) {
-            if (error.code === 'LOCATION_NOT_FOUND') {
-                const destinationError = new Error('Recipient address could not be located');
-                destinationError.code = 'DESTINATION_NOT_FOUND';
-                throw destinationError;
-            }
-            throw error;
+    let destination;
+    try {
+        destination = await resolveRecipientCoordinates(order.recipient);
+    } catch (error) {
+        if (error.code === 'LOCATION_NOT_FOUND') {
+            const destinationError = new Error('Recipient address could not be located');
+            destinationError.code = 'DESTINATION_NOT_FOUND';
+            throw destinationError;
         }
+        throw error;
     }
 
     const { routes } = await getShipperDirections(

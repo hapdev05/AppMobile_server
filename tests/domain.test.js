@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
     buildRouteOptions,
     getDeliveryEstimate,
-    isLocationFresh
+    isLocationFresh,
+    resolveRecipientCoordinates
 } from '../src/services/deliveryEstimateService.js';
 import {
     getOrdersForCustomer,
@@ -139,13 +140,31 @@ test('customer assistant ignores Gemini thought parts and cleans markdown from u
             ok: true,
             json: async () => ({
                 candidates: [{
+                    content: { parts: [{ text: "(let's check dates):\n•" }] }
+                }]
+            })
+        });
+        const malformedAnswer = await generateOrderAssistantReply({
+            message: 'Đơn gần nhất của tôi đang ở đâu?',
+            history: [],
+            orders: [{ orderId: '203', status: 'Đang giao' }]
+        });
+        assert.equal(
+            malformedAnswer,
+            'Đơn gần nhất của bạn là #203, hiện có trạng thái "Đang giao". Mở thẻ đơn bên dưới để xem chi tiết.'
+        );
+
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+                candidates: [{
                     content: { parts: [{ text: '***   \n' }] }
                 }]
             })
         });
         await assert.rejects(
             generateOrderAssistantReply({
-                message: 'Tôi muốn hỏi về đơn hàng',
+                message: 'Xin chào',
                 history: [],
                 orders: []
             }),
@@ -825,6 +844,28 @@ test('customer delivery estimates request and return real route polylines', asyn
             [encodeFlexiblePolyline([[106.2, 10.1], [106.3, 10.2]])]
         );
         assert.equal(estimate.routes[0].recommended, true);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('recipient coordinates saved on an order are preferred over address geocoding', async () => {
+    const originalFetch = global.fetch;
+    let fetchCalled = false;
+    global.fetch = async () => {
+        fetchCalled = true;
+        throw new Error('Saved recipient coordinates should avoid geocoding');
+    };
+
+    try {
+        const destination = await resolveRecipientCoordinates({
+            address: '',
+            latitude: '10.2',
+            longitude: '106.3'
+        });
+
+        assert.deepEqual(destination, { latitude: 10.2, longitude: 106.3 });
+        assert.equal(fetchCalled, false);
     } finally {
         global.fetch = originalFetch;
     }

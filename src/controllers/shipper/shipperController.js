@@ -8,6 +8,7 @@ import {
 } from '../../utils/orderPhotoStorage.js';
 import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
 import { getOrderSlaInsights } from '../../services/orderSlaService.js';
+import { resolveRecipientCoordinates } from '../../services/deliveryEstimateService.js';
 import {
     DELIVERY_PROOF_GEOFENCE_METERS,
     createDeliveryOtp,
@@ -31,7 +32,10 @@ import {
     notifyCustomerOfNearArrival,
     notifyAdminsOfOrderStatus
 } from '../../services/orderNotificationService.js';
-import { validateDeliveryFailure } from '../../services/deliveryFailureService.js';
+import {
+    commitDeliveryFailureTransaction,
+    validateDeliveryFailure
+} from '../../services/deliveryFailureService.js';
 
 const NEAR_ARRIVAL_DISTANCE_METERS = 500;
 
@@ -556,7 +560,9 @@ const updateOrderStatus = async (req, res) => {
                 });
             }
 
-            if (typeof orderData.recipient?.address !== 'string' || !orderData.recipient.address.trim()) {
+            const savedDestination = getSavedRecipientCoordinates(orderData.recipient);
+            if (!savedDestination &&
+                (typeof orderData.recipient?.address !== 'string' || !orderData.recipient.address.trim())) {
                 return res.status(422).json({
                     error: 'Đơn hàng chưa có địa chỉ nhận để xác minh GPS',
                     code: 'DELIVERY_DESTINATION_UNAVAILABLE'
@@ -565,7 +571,7 @@ const updateOrderStatus = async (req, res) => {
 
             let destination;
             try {
-                destination = await geocodeShipperAddress(orderData.recipient.address);
+                destination = await resolveRecipientCoordinates(orderData.recipient);
             } catch (error) {
                 return res.status(error.statusCode || 502).json({
                     error: error.message || 'Không thể xác minh vị trí điểm giao hàng',
@@ -574,7 +580,7 @@ const updateOrderStatus = async (req, res) => {
             }
             const distanceFromRecipientMeters = Math.round(getDistanceMeters(
                 deliveryLocation,
-                { latitude: destination.lat, longitude: destination.long }
+                destination
             ));
             if (distanceFromRecipientMeters > DELIVERY_PROOF_GEOFENCE_METERS) {
                 return res.status(422).json({
@@ -723,60 +729,40 @@ const reportDeliveryFailure = async (req, res) => {
             shipperId: req.user.idUser,
             createdAt: new Date(failedAt).toISOString()
         };
-        const commitFailure = () => orderRef.transaction((currentOrder) => {
-            if (
-                !currentOrder ||
-                getOrderStatusCategory(currentOrder.status) !== 'shipping' ||
-                !isOrderAssignedToShipper(currentOrder, req.user.idUser)
-            ) {
-                return undefined;
-            }
-            return {
-                ...currentOrder,
-                status: 'Giao thất bại',
-                statusUpdatedAt: failedAt,
-                latestDeliveryFailureId: failureId,
-                deliveryFailures: {
-                    ...(currentOrder.deliveryFailures || {}),
-                    [failureId]: failure
-                }
-            };
+        const commitResult = await commitDeliveryFailureTransaction({
+            orderRef,
+            shipperId: req.user.idUser,
+            failureId,
+            failure,
+            failedAt
         });
-
-        let transaction = await commitFailure();
-        if (!transaction.committed) {
-            const latestSnapshot = await orderRef.once('value');
-            const latestOrder = latestSnapshot.val();
-            if (!latestOrder) {
-                return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
-            }
-            if (!isOrderAssignedToShipper(latestOrder, req.user.idUser)) {
-                return res.status(409).json({
-                    error: 'Đơn đã được phân công lại. Danh sách đơn hàng đã được cập nhật.',
-                    code: 'ORDER_REASSIGNED'
-                });
-            }
-            if (getOrderStatusCategory(latestOrder.status) !== 'shipping') {
-                return res.status(409).json({
-                    error: `Đơn hiện không còn ở trạng thái đang giao (${latestOrder.status || 'không xác định'}). Danh sách đơn hàng đã được cập nhật.`,
-                    code: 'ORDER_STATUS_CHANGED'
-                });
-            }
-
-            transaction = await commitFailure();
+        if (commitResult.outcome === 'not_found') {
+            return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
         }
-        if (!transaction.committed) {
+        if (commitResult.outcome === 'reassigned') {
+            return res.status(409).json({
+                error: 'Đơn đã được phân công lại. Danh sách đơn hàng đã được cập nhật.',
+                code: 'ORDER_REASSIGNED'
+            });
+        }
+        if (commitResult.outcome === 'status_changed') {
+            return res.status(409).json({
+                error: `Đơn hiện không còn ở trạng thái đang giao (${commitResult.latestStatus || 'không xác định'}). Danh sách đơn hàng đã được cập nhật.`,
+                code: 'ORDER_STATUS_CHANGED'
+            });
+        }
+        if (commitResult.outcome === 'conflict') {
             console.warn('Delivery failure transaction could not commit after retry:', {
                 orderId,
                 code: 'ORDER_STATE_CONFLICT'
             });
             return res.status(409).json({
-                error: 'Đơn đang được cập nhật. Danh sách đã được làm mới, vui lòng thử gửi lại.',
+                error: 'Đơn liên tục được cập nhật vị trí nên chưa ghi nhận được sự cố. Danh sách đã được làm mới, vui lòng gửi lại.',
                 code: 'ORDER_STATE_CONFLICT'
             });
         }
 
-        const committedOrder = transaction.snapshot.val();
+        const committedOrder = commitResult.transaction.snapshot.val();
         void notifyCustomerOfOrderStatus(committedOrder, 'Giao thất bại');
         void notifyAdminsOfOrderStatus(orderId, 'Giao thất bại');
         return res.status(200).json({
