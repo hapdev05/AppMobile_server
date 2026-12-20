@@ -12,6 +12,8 @@ import shipperRoutes from "./src/routes/shipper/shipperRoutes.js";
 import customerRoutes from "./src/routes/customer/customerRoutes.js";
 import userRoutes from "./src/routes/user/userRoutes.js";
 import { isGeminiConfigured } from "./src/services/orderAssistantService.js";
+import { installDnsFallback } from "./src/config/dnsFallback.js";
+installDnsFallback();
 // Middleware
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
